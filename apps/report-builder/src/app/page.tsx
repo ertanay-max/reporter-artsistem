@@ -1,98 +1,98 @@
+import { MainLayout } from '@/components/navigation';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import Link from 'next/link';
+
 export default function Home() {
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <header className="border-b bg-card">
-        <div className="container mx-auto px-4 py-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
-                <svg className="w-6 h-6 text-primary-foreground" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M9 17H7v-7h2v7zm8-7h-2v7h2v-7zm-3 6h-2V7h2v9zm3-13H7c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/>
-                </svg>
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold text-foreground">Reporter Artsistem</h1>
-                <p className="text-sm text-muted-foreground">Türkçe İş Raporlama Sistemi</p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-2">
-              <div className="px-3 py-1 bg-accent text-accent-foreground rounded-full text-sm">
-                Agent-First Architecture
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Hero Section */}
-      <section className="py-20 bg-gradient-to-br from-background to-accent/20">
-        <div className="container mx-auto px-4 text-center">
-          <h2 className="text-5xl font-bold text-foreground mb-6">
-            Modern Türkçe İş
-            <span className="text-primary"> Raporlama</span>
-          </h2>
-          <p className="text-xl text-muted-foreground mb-8 max-w-2xl mx-auto">
-            10 uzman agent ile desteklenen güçlü raporlama platformu. 
-            Gerçek zamanlı veri entegrasyonu ve profesyonel rapor oluşturma.
+    <MainLayout>
+      <div className="space-y-8">
+        {/* Hero Section */}
+        <div className="text-center space-y-4">
+          <h1 className="text-4xl font-bold">Reporter Artsistem</h1>
+          <p className="text-xl text-muted-foreground">
+            Modern React tabanlı veri yönetim sistemi
           </p>
-          <div className="flex justify-center space-x-4">
-            <button className="px-8 py-3 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity">
-              Raporlama Başlat
-            </button>
-            <button className="px-8 py-3 border border-border text-foreground rounded-lg hover:bg-accent transition-colors">
-              Demo İzle
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Features */}
-      <section className="py-16 bg-card">
-        <div className="container mx-auto px-4">
-          <h3 className="text-3xl font-bold text-center text-foreground mb-12">Özellikler</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="text-center p-6 bg-background rounded-lg border">
-              <div className="w-12 h-12 bg-primary/10 text-primary rounded-lg flex items-center justify-center mx-auto mb-4">
-                <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-                </svg>
-              </div>
-              <h4 className="text-xl font-semibold text-foreground mb-2">Agent-First Mimari</h4>
-              <p className="text-muted-foreground">10 uzman AI agent ile otomatik geliştirme ve optimizasyon</p>
-            </div>
-            
-            <div className="text-center p-6 bg-background rounded-lg border">
-              <div className="w-12 h-12 bg-primary/10 text-primary rounded-lg flex items-center justify-center mx-auto mb-4">
-                <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM9 17H7v-7h2v7zm4 0h-2V7h2v10zm4 0h-2v-4h2v4z"/>
-                </svg>
-              </div>
-              <h4 className="text-xl font-semibold text-foreground mb-2">Profesyonel Raporlar</h4>
-              <p className="text-muted-foreground">PDF/Excel export, Türkçe formatlar ve modern tasarım</p>
-            </div>
-            
-            <div className="text-center p-6 bg-background rounded-lg border">
-              <div className="w-12 h-12 bg-primary/10 text-primary rounded-lg flex items-center justify-center mx-auto mb-4">
-                <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"/>
-                </svg>
-              </div>
-              <h4 className="text-xl font-semibold text-foreground mb-2">Gerçek Zamanlı Veri</h4>
-              <p className="text-muted-foreground">External API entegrasyonu ve canlı veri akışı</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="py-8 border-t bg-card">
-        <div className="container mx-auto px-4 text-center">
-          <p className="text-muted-foreground">
-            © 2025 Reporter Artsistem. Turkish Business Reporting System with Agent-First Architecture.
+          <p className="text-muted-foreground max-w-2xl mx-auto">
+            Stoklar, satışlar, alışlar ve envanter verilerinizi kolayca yönetin. 
+            Hızlı erişim, güçlü filtreleme ve gerçek zamanlı güncelleme özellikleri.
           </p>
         </div>
-      </footer>
-    </div>
+
+        {/* Quick Actions */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <Card className="p-6 text-center space-y-4">
+            <div className="w-12 h-12 bg-primary/10 rounded-lg flex items-center justify-center mx-auto">
+              <svg className="w-6 h-6 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+            </div>
+            <h3 className="text-lg font-semibold">Dashboard</h3>
+            <p className="text-sm text-muted-foreground">
+              Sistem genel bakış ve özet bilgiler
+            </p>
+            <Button asChild className="w-full">
+              <Link href="/dashboard">Görüntüle</Link>
+            </Button>
+          </Card>
+
+          <Card className="p-6 text-center space-y-4">
+            <div className="w-12 h-12 bg-primary/10 rounded-lg flex items-center justify-center mx-auto">
+              <svg className="w-6 h-6 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2H5a2 2 0 00-2-2V7zm0 0a2 2 0 012-2h4l2 2h4a2 2 0 012 2v2M9 22h6" />
+              </svg>
+            </div>
+            <h3 className="text-lg font-semibold">Veri Tabloları</h3>
+            <p className="text-sm text-muted-foreground">
+              Stoklar, satışlar, alışlar ve envanter verilerine erişim
+            </p>
+            <Button asChild className="w-full">
+              <Link href="/veri-tablolari">Erişim</Link>
+            </Button>
+          </Card>
+
+          <Card className="p-6 text-center space-y-4">
+            <div className="w-12 h-12 bg-primary/10 rounded-lg flex items-center justify-center mx-auto">
+              <svg className="w-6 h-6 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+            </div>
+            <h3 className="text-lg font-semibold">Ayarlar</h3>
+            <p className="text-sm text-muted-foreground">
+              Sistem konfigürasyonları ve kullanıcı tercihleri
+            </p>
+            <Button asChild className="w-full">
+              <Link href="/ayarlar">Ayarlar</Link>
+            </Button>
+          </Card>
+        </div>
+
+        {/* Features */}
+        <Card className="p-6">
+          <h3 className="text-lg font-semibold mb-4">Sistem Özellikleri</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <h4 className="font-medium">Veri Yönetimi</h4>
+              <ul className="text-sm text-muted-foreground space-y-1">
+                <li>• Stok, satış ve alış verilerini yönetme</li>
+                <li>• Envanter takibi ve kontrol</li>
+                <li>• Güçlü arama ve filtreleme</li>
+                <li>• Gerçek zamanlı veri güncelleme</li>
+              </ul>
+            </div>
+            <div className="space-y-2">
+              <h4 className="font-medium">Performans ve Güvenlik</h4>
+              <ul className="text-sm text-muted-foreground space-y-1">
+                <li>• Modern React ve Next.js mimarisi</li>
+                <li>• Hızlı veri erişimi ve sayfalama</li>
+                <li>• Responsive tasarım</li>
+                <li>• Turkish dil desteği</li>
+              </ul>
+            </div>
+          </div>
+        </Card>
+      </div>
+    </MainLayout>
   );
 }

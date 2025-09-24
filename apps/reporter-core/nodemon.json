@@ -1,0 +1,17 @@
+{
+  "watch": [
+    "server"
+  ],
+  "ext": "ts,js,json",
+  "ignore": [
+    "server/tests/**/*",
+    "dist/**/*",
+    "node_modules/**/*"
+  ],
+  "exec": "ts-node server/index.ts",
+  "env": {
+    "NODE_ENV": "development",
+    "SERVER_PORT": "3002"
+  },
+  "delay": "1000"
+}

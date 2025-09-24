@@ -1,0 +1,28 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: postgres-artsistem
+    environment:
+      POSTGRES_DB: artsistem
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_secure_2024
+      # Use TRUST authentication for zero complexity
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./complete-migration-script.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    command: >
+      postgres
+      -c timezone=Europe/Istanbul
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d artsistem"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local

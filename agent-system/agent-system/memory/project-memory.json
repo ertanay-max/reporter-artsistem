@@ -1,0 +1,109 @@
+{
+  "projectId": "reporter-artsistem-de-sync1",
+  "projectName": "Reporter Artsistem - Turkish ERP Integration System",
+  "lastUpdated": "2025-09-22T15:45:00.000Z",
+  "sessionHistory": [
+    {
+      "sessionId": "session-001",
+      "date": "2025-09-22",
+      "duration": "4 hours",
+      "completedTasks": [
+        "Project structure organization",
+        "Agent system setup",
+        "Database schema creation",
+        "CARILER data loading (17,976 records)",
+        "STOKLAR data loading (24,206 records)"
+      ],
+      "blockers": [
+        "ENVANTER loading stuck at 0 records"
+      ]
+    }
+  ],
+  "codebaseState": {
+    "projectStructure": {
+      "totalFiles": 156,
+      "totalLines": 12450,
+      "keyDirectories": [
+        "/agent-system",
+        "/services/sync",
+        "/apps/reporter-core",
+        "/database"
+      ]
+    },
+    "criticalFiles": [
+      "services/sync/handlers/envanter-sync-handler.ts",
+      "services/sync/utils/chunk-processor.ts",
+      "services/sync/database/database-service.ts",
+      "PROJECT_CURRENT_STATE.json",
+      "MEMORY_AGENT_TASKS.md"
+    ],
+    "currentIssues": {
+      "ENVANTER_STUCK": {
+        "table": "raw_envanter",
+        "loaded": 0,
+        "expected": 2195,
+        "status": "CRITICAL"
+      },
+      "PENDING_TABLES": [
+        {
+          "table": "raw_satislar",
+          "expected": 138111,
+          "status": "NOT_STARTED"
+        },
+        {
+          "table": "raw_alislar",
+          "expected": 24014,
+          "status": "NOT_STARTED"
+        }
+      ]
+    },
+    "dependencies": {
+      "express": "^4.18.2",
+      "pg": "^8.11.0",
+      "typescript": "^5.2.2",
+      "dotenv": "^16.0.3"
+    },
+    "apiEndpoints": [
+      "/api/stoklar",
+      "/api/cariler",
+      "/api/alislar",
+      "/api/satislar",
+      "/api/envanter"
+    ],
+    "databaseTables": [
+      "stoklar",
+      "cariler",
+      "alislar",
+      "satislar",
+      "envanter"
+    ]
+  },
+  "taskHistory": [],
+  "errorPatterns": [],
+  "agentInteractions": [],
+  "businessContext": {
+    "currencyRates": {
+      "USD": 34.25,
+      "EUR": 37.8
+    },
+    "taxRates": {
+      "KDV": 20,
+      "OTV": 18
+    },
+    "businessTerms": {
+      "fatura": "invoice",
+      "irsaliye": "delivery note",
+      "cari": "current account",
+      "stok": "stock",
+      "alış": "purchase",
+      "satış": "sale",
+      "envanter": "inventory"
+    },
+    "complianceChecks": [
+      "VKN validation",
+      "KDV calculation",
+      "Currency conversion",
+      "Invoice numbering"
+    ]
+  }
+}

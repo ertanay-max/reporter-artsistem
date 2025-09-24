@@ -1,0 +1,7 @@
+{
+  "maxAgents": 10,
+  "healthCheckInterval": 30000,
+  "taskTimeout": 300000,
+  "retryAttempts": 3,
+  "logLevel": "info"
+}

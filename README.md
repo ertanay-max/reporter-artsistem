@@ -7,11 +7,11 @@
 [![Tables](https://img.shields.io/badge/tables-5%2F5-success.svg)]()
 [![Records](https://img.shields.io/badge/records-2.2M%2B-orange.svg)]()
 
-Modern Turkish Business Intelligence & Reporting Platform with Agent-First Architecture
+Reporter Artsistem
 
 ## 🎯 Project Overview
 
-Reporter Artsistem is a modern Turkish business intelligence platform built with Next.js 15, featuring a hybrid Frontend Design Specialist agent architecture. The system provides comprehensive data visualization for Turkish businesses with real-time PostgreSQL integration.
+5 adet veri tablosu ile çalışan basit raporlama uygulaması. PostgreSQL veritabanından verileri görüntüler.
 
 ## ✅ Current Features (v1.0.0)
 

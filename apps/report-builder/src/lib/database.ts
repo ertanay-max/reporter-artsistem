@@ -5,30 +5,38 @@
 
 import { Pool, PoolConfig } from 'pg';
 
-// Database configuration
+// Database configuration optimized for large datasets (2.1M+ records)
 const createDatabaseConfig = (): PoolConfig => {
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  
   return {
     host: process.env.DB_HOST || 'localhost',
-    port: parseInt(process.env.DB_PORT || '5432'),
-    user: process.env.DB_USER || 'reporter_app',
+    port: parseInt(process.env.DB_PORT || '5433'), // Verified: Docker maps 5432->5433
+    user: process.env.DB_USER || 'postgres',
     password: process.env.DB_PASSWORD || '', // Using TRUST authentication
     database: process.env.DB_NAME || 'artsistem',
     
-    // Connection pool settings
-    min: parseInt(process.env.DB_POOL_MIN || '5'),
-    max: parseInt(process.env.DB_POOL_MAX || '20'),
-    idleTimeoutMillis: parseInt(process.env.DB_IDLE_TIMEOUT || '30000'),
-    connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT || '10000'),
+    // Optimized connection pool settings for large dataset operations
+    min: parseInt(process.env.DB_POOL_MIN || (isDevelopment ? '2' : '5')),
+    max: parseInt(process.env.DB_POOL_MAX || (isDevelopment ? '10' : '25')),
+    idleTimeoutMillis: parseInt(process.env.DB_IDLE_TIMEOUT || '60000'), // Increased for development
+    connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT || '15000'), // Increased timeout
+    
+    // Query timeout for large operations
+    query_timeout: parseInt(process.env.DB_QUERY_TIMEOUT || '120000'), // 2 minutes for large queries
     
     // Turkish locale settings
-    options: '-c timezone=Europe/Istanbul',
+    options: '-c timezone=Europe/Istanbul -c statement_timeout=120000',
     
     // Application identification
-    application_name: 'reporter-artsistem-app',
+    application_name: `reporter-artsistem-${isDevelopment ? 'dev' : 'prod'}`,
     
-    // Keep alive for reliability
+    // Enhanced keep alive settings for reliability
     keepAlive: true,
     keepAliveInitialDelayMillis: 10000,
+    
+    // SSL configuration (disabled for local development)
+    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
   };
 };
 
@@ -108,18 +116,122 @@ export async function closePool(): Promise<void> {
 }
 
 /**
- * Test database connection
+ * Comprehensive database health check
  */
 export async function testConnection(): Promise<boolean> {
   try {
-    const result = await executeQuery('SELECT current_user, current_database(), version() as db_version');
+    const result = await executeQuery('SELECT current_user, current_database(), version() as db_version, now() as server_time');
     const info = result.rows[0];
-    console.log(`Connected as ${info.current_user} to ${info.current_database}`);
+    console.log(`✅ Connected as ${info.current_user} to ${info.current_database}`);
+    console.log(`📊 PostgreSQL version: ${info.db_version.split(' ')[1]}`);
+    console.log(`⏰ Server time: ${info.server_time} (Europe/Istanbul)`);
     return true;
   } catch (error) {
-    console.error('Connection test failed:', error);
+    console.error('❌ Connection test failed:', error);
     return false;
   }
+}
+
+/**
+ * Database health check with table verification
+ */
+export async function healthCheck(): Promise<{
+  connected: boolean;
+  tables: Array<{ name: string; count: number; size: string }>;
+  totalRecords: number;
+}> {
+  const healthData = {
+    connected: false,
+    tables: [] as Array<{ name: string; count: number; size: string }>,
+    totalRecords: 0
+  };
+
+  try {
+    // Test basic connection
+    const connected = await testConnection();
+    if (!connected) return healthData;
+    
+    healthData.connected = true;
+
+    // Check all raw tables
+    const tableQuery = `
+      SELECT 
+        table_name,
+        pg_size_pretty(pg_total_relation_size('public.'||table_name)) as table_size
+      FROM information_schema.tables 
+      WHERE table_schema = 'public' 
+      AND table_name LIKE 'raw_%'
+      ORDER BY table_name
+    `;
+    
+    const tablesResult = await executeQuery(tableQuery);
+    
+    // Get record counts for each table
+    for (const table of tablesResult.rows) {
+      try {
+        const countResult = await executeQuery(`SELECT COUNT(*) as count FROM ${table.table_name}`);
+        const count = parseInt(countResult.rows[0].count);
+        
+        healthData.tables.push({
+          name: table.table_name,
+          count: count,
+          size: table.table_size
+        });
+        
+        healthData.totalRecords += count;
+      } catch (error) {
+        console.warn(`Warning: Could not count records in ${table.table_name}:`, error);
+        healthData.tables.push({
+          name: table.table_name,
+          count: 0,
+          size: table.table_size
+        });
+      }
+    }
+
+    console.log(`📈 Total records across all tables: ${healthData.totalRecords.toLocaleString('tr-TR')}`);
+    
+    return healthData;
+    
+  } catch (error) {
+    console.error('Health check failed:', error);
+    return healthData;
+  }
+}
+
+/**
+ * Connection retry logic with exponential backoff
+ */
+export async function connectWithRetry(maxRetries: number = 3): Promise<Pool> {
+  let lastError: Error | null = null;
+  
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      console.log(`Database connection attempt ${attempt}/${maxRetries}...`);
+      
+      const pool = getPool();
+      const connected = await testConnection();
+      
+      if (connected) {
+        console.log(`✅ Database connection established on attempt ${attempt}`);
+        return pool;
+      } else {
+        throw new Error('Connection test failed');
+      }
+      
+    } catch (error: any) {
+      lastError = error;
+      console.error(`❌ Connection attempt ${attempt} failed:`, error.message);
+      
+      if (attempt < maxRetries) {
+        const delay = Math.min(1000 * Math.pow(2, attempt), 10000); // Max 10s delay
+        console.log(`⏳ Retrying in ${delay}ms...`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  }
+  
+  throw new Error(`Failed to connect to database after ${maxRetries} attempts: ${lastError?.message}`);
 }
 
 export default { getPool, executeQuery, closePool, testConnection };

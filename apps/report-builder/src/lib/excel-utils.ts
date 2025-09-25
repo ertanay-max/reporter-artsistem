@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import { formatTurkishMoney, formatQuantity, getCurrencySymbol } from './turkish-utils';
 
 export type ExcelData = Record<string, any>[];
@@ -160,8 +160,8 @@ const formatCurrencyForExcel = (amount: number | string, currency?: string): str
   return `${formatted} ${symbol}`;
 };
 
-// Export data to Excel file
-export const exportToExcel = (data: ExcelData, fileName: string, sheetName: string, tableType: string): void => {
+// Export data to Excel file using ExcelJS (secure alternative to xlsx)
+export const exportToExcel = async (data: ExcelData, fileName: string, sheetName: string, tableType: string): Promise<void> => {
   try {
     // Format data for Excel
     const formattedData = formatDataForExcel(data, tableType);
@@ -171,30 +171,71 @@ export const exportToExcel = (data: ExcelData, fileName: string, sheetName: stri
     }
     
     // Create workbook and worksheet
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(formattedData);
+    const workbook = new ExcelJS.Workbook();
+    const worksheet = workbook.addWorksheet(sheetName);
+    
+    // Get headers from formatted data
+    const headers = Object.keys(formattedData[0]);
+    
+    // Add header row with styling
+    const headerRow = worksheet.addRow(headers);
+    headerRow.eachCell((cell) => {
+      cell.font = { bold: true };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFE6E6E6' }
+      };
+      cell.border = {
+        top: { style: 'thin' },
+        left: { style: 'thin' },
+        bottom: { style: 'thin' },
+        right: { style: 'thin' }
+      };
+    });
+    
+    // Add data rows
+    formattedData.forEach(row => {
+      const values = headers.map(header => row[header]);
+      const dataRow = worksheet.addRow(values);
+      
+      // Add borders to data cells
+      dataRow.eachCell((cell) => {
+        cell.border = {
+          top: { style: 'thin' },
+          left: { style: 'thin' },
+          bottom: { style: 'thin' },
+          right: { style: 'thin' }
+        };
+      });
+    });
     
     // Auto-fit columns
-    const colWidths: XLSX.ColInfo[] = [];
-    if (formattedData.length > 0) {
-      const headers = Object.keys(formattedData[0]);
-      headers.forEach((header, index) => {
-        let maxLength = header.length;
-        formattedData.forEach(row => {
-          const value = row[header]?.toString() || '';
-          maxLength = Math.max(maxLength, value.length);
-        });
-        colWidths[index] = { wch: Math.min(maxLength + 2, 30) }; // Max width 30
+    worksheet.columns.forEach((column, index) => {
+      let maxLength = headers[index]?.length || 0;
+      formattedData.forEach(row => {
+        const value = row[headers[index]]?.toString() || '';
+        maxLength = Math.max(maxLength, value.length);
       });
-    }
-    ws['!cols'] = colWidths;
-    
-    // Add worksheet to workbook
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+      column.width = Math.min(maxLength + 2, 30); // Max width 30
+    });
     
     // Generate and download file
     const fileName_with_date = `${fileName}_${new Date().toISOString().split('T')[0]}.xlsx`;
-    XLSX.writeFile(wb, fileName_with_date);
+    
+    // Create a downloadable blob
+    const buffer = await workbook.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    
+    // Create download link
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName_with_date;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
     
   } catch (error) {
     console.error('Excel export error:', error);
@@ -202,25 +243,25 @@ export const exportToExcel = (data: ExcelData, fileName: string, sheetName: stri
   }
 };
 
-// Table-specific export functions
-export const exportSatislarToExcel = (data: ExcelData): void => {
-  exportToExcel(data, 'Satislar', 'Satışlar', 'satislar');
+// Table-specific export functions (async)
+export const exportSatislarToExcel = async (data: ExcelData): Promise<void> => {
+  return exportToExcel(data, 'Satislar', 'Satışlar', 'satislar');
 };
 
-export const exportAlislarToExcel = (data: ExcelData): void => {
-  exportToExcel(data, 'Alislar', 'Alışlar', 'alislar');
+export const exportAlislarToExcel = async (data: ExcelData): Promise<void> => {
+  return exportToExcel(data, 'Alislar', 'Alışlar', 'alislar');
 };
 
-export const exportStoklarToExcel = (data: ExcelData): void => {
-  exportToExcel(data, 'Stoklar', 'Stoklar', 'stoklar');
+export const exportStoklarToExcel = async (data: ExcelData): Promise<void> => {
+  return exportToExcel(data, 'Stoklar', 'Stoklar', 'stoklar');
 };
 
-export const exportCarilerToExcel = (data: ExcelData): void => {
-  exportToExcel(data, 'Cariler', 'Cariler', 'cariler');
+export const exportCarilerToExcel = async (data: ExcelData): Promise<void> => {
+  return exportToExcel(data, 'Cariler', 'Cariler', 'cariler');
 };
 
-export const exportEnvanterToExcel = (data: ExcelData): void => {
-  exportToExcel(data, 'Envanter', 'Envanter', 'envanter');
+export const exportEnvanterToExcel = async (data: ExcelData): Promise<void> => {
+  return exportToExcel(data, 'Envanter', 'Envanter', 'envanter');
 };
 
 export default {

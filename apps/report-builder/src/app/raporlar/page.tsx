@@ -17,7 +17,10 @@ export default function RaporlarPage() {
   const [dateFilter, setDateFilter] = useState<DateFilterState>({
     mode: 'quick',
     quickRange: 'this_month',
-    dateRange: getQuickDateRanges().find(r => r.key === 'this_month')?.range
+    dateRange: (() => {
+      const thisMonth = getQuickDateRanges().find(r => r.key === 'this_month');
+      return thisMonth ? { from: thisMonth.start, to: thisMonth.end } : undefined;
+    })()
   });
 
   return (

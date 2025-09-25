@@ -74,13 +74,13 @@ export function EnvanterTableContent() {
     if (!data?.data || data.data.length === 0) {
       throw new Error('No data to export');
     }
-    exportEnvanterToExcel(data.data);
+    await exportEnvanterToExcel(data.data);
   };
 
   if (isError) {
     return (
       <APIError 
-        apiUrl={process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3000'}
+        apiUrl={process.env.NEXT_PUBLIC_API_BASE_URL || ''}
         onRetry={() => window.location.reload()}
       />
     );

@@ -407,8 +407,8 @@ export function getMonthWeeks(year: number, month: number): Array<{
  * Date range interface for components
  */
 export interface DateRange {
-  from: Date | null;
-  to: Date | null;
+  from?: Date | undefined;
+  to?: Date | undefined;
 }
 
 /**

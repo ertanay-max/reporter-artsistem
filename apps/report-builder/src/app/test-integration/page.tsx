@@ -10,7 +10,10 @@ export default function TestIntegrationPage() {
   const [dateFilter, setDateFilter] = useState<DateFilterState>({
     mode: 'quick',
     quickRange: 'this_month',
-    dateRange: getQuickDateRanges().find(r => r.key === 'this_month')?.range
+    dateRange: (() => {
+      const thisMonth = getQuickDateRanges().find(r => r.key === 'this_month');
+      return thisMonth ? { from: thisMonth.start, to: thisMonth.end } : undefined;
+    })()
   });
   
   const [apiUrl, setApiUrl] = useState<string>('');
@@ -50,9 +53,10 @@ export default function TestIntegrationPage() {
         const testFilter: DateFilterState = {
           mode: test.mode as any,
           quickRange: test.quickRange,
-          dateRange: test.quickRange ? 
-            getQuickDateRanges().find(r => r.key === test.quickRange)?.range :
-            undefined
+          dateRange: test.quickRange ? (() => {
+            const range = getQuickDateRanges().find(r => r.key === test.quickRange);
+            return range ? { from: range.start, to: range.end } : undefined;
+          })() : undefined
         };
         
         const params = formatDateFilterForAPI(testFilter);
@@ -68,7 +72,7 @@ export default function TestIntegrationPage() {
             `${testFilter.dateRange.from?.toLocaleDateString('tr-TR')} - ${testFilter.dateRange.to?.toLocaleDateString('tr-TR')}` :
             'No range',
           apiParams: params.toString(),
-          status: response.ok ? 'success' : 'error',
+          status: response.ok ? 'success' as const : 'error' as const,
           message: response.ok ? `${data.data?.pagination?.totalRecords || 0} records` : data.error
         });
       } catch (error) {
@@ -76,7 +80,7 @@ export default function TestIntegrationPage() {
           filterMode: test.label,
           dateRange: 'Error',
           apiParams: 'Error',
-          status: 'error',
+          status: 'error' as const,
           message: String(error)
         });
       }

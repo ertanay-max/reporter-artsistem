@@ -63,7 +63,7 @@ export default function TarihFilterTestPage() {
                     <div><strong>Çeyrek (Legacy):</strong> {multiFilterState.quarterYear} - Q{multiFilterState.quarterNumber}</div>
                   )}
                   {multiFilterState.weekYear && (
-                    <div><strong>Hafta (Legacy):</strong> {multiFilterState.weekYear}/{multiFilterState.weekMonth + 1} - Hafta {multiFilterState.weekNumber}</div>
+                    <div><strong>Hafta (Legacy):</strong> {multiFilterState.weekYear}/{(multiFilterState.weekMonth ?? 0) + 1} - Hafta {multiFilterState.weekNumber}</div>
                   )}
                   {multiFilterState.dateRange?.from && multiFilterState.dateRange?.to && (
                     <div><strong>Tarih Aralığı:</strong> {formatDateRangeTurkish(multiFilterState.dateRange)}</div>

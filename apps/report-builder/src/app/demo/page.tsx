@@ -913,8 +913,8 @@ function VerticalTabsDemo() {
                                   <Checkbox 
                                     checked={allCategorySelected}
                                     ref={(el) => {
-                                      if (el) {
-                                        el.indeterminate = someCategorySelected;
+                                      if (el && el.firstElementChild) {
+                                        (el.firstElementChild as HTMLInputElement).indeterminate = someCategorySelected;
                                       }
                                     }}
                                     onCheckedChange={() => toggleCategorySelection(value, categoryFields)}

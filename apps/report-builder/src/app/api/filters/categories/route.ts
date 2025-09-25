@@ -129,7 +129,7 @@ export async function GET(request: NextRequest) {
       id: `${row.level}_${row.parent_id || 'root'}_${row.name}`.replace(/[^a-zA-Z0-9_-]/g, '_'),
       name: row.name,
       level: row.level,
-      parent_id: row.parent_id,
+      parent_id: row.parent_id || undefined,
       product_count: parseInt(row.product_count.toString()),
       is_available: row.is_available,
       children: []

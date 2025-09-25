@@ -7,22 +7,44 @@ export async function GET(request: NextRequest) {
     const page = parseInt(searchParams.get('page') || '1');
     const limit = parseInt(searchParams.get('limit') || '50');
     const search = searchParams.get('search');
+    const startDate = searchParams.get('startDate');
+    const endDate = searchParams.get('endDate');
 
     const offset = (page - 1) * limit;
 
-    // Build WHERE clause for search functionality
-    let whereClause = '';
+    // Build WHERE clause for search and date filtering
+    let whereConditions: string[] = [];
     let queryParams: any[] = [];
+    let paramCount = 0;
     
     if (search) {
-      whereClause = `WHERE 
-        "fatNo" ILIKE $1 OR 
-        "carI_KODU" ILIKE $1 OR 
-        "carI_UNVANI" ILIKE $1 OR 
-        "stoK_KODU" ILIKE $1 OR 
-        "stoK_ADI" ILIKE $1`;
+      paramCount++;
+      whereConditions.push(`(
+        "fatNo" ILIKE $${paramCount} OR 
+        "carI_KODU" ILIKE $${paramCount} OR 
+        "carI_UNVANI" ILIKE $${paramCount} OR 
+        "stoK_KODU" ILIKE $${paramCount} OR 
+        "stoK_ADI" ILIKE $${paramCount}
+      )`);
       queryParams.push(`%${search}%`);
     }
+    
+    // Add date filtering if provided
+    if (startDate) {
+      paramCount++;
+      whereConditions.push(`tarih >= $${paramCount}`);
+      queryParams.push(startDate);
+    }
+    
+    if (endDate) {
+      paramCount++;
+      whereConditions.push(`tarih <= $${paramCount}`);
+      queryParams.push(endDate);
+    }
+    
+    const whereClause = whereConditions.length > 0 
+      ? `WHERE ${whereConditions.join(' AND ')}`
+      : '';
 
     // Count total records with proper column quoting
     const countQuery = `
@@ -83,6 +105,7 @@ export async function GET(request: NextRequest) {
       LIMIT $${queryParams.length + 1} OFFSET $${queryParams.length + 2}
     `;
 
+    // Add pagination parameters
     queryParams.push(limit, offset);
     
     const dataResult = await executeQuery(dataQuery, queryParams);

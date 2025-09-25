@@ -42,8 +42,7 @@ export async function GET(request: NextRequest) {
         cari_vdaire_no,
         cari_temsilci_kodu,
         adr_il,
-        cari_doviz_cinsi,
-        sync_status
+        cari_doviz_cinsi
       FROM raw_cariler
       ${whereClause}
       ORDER BY cari_kod ASC

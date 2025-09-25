@@ -12,7 +12,7 @@ services:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./complete-migration-script.sql:/docker-entrypoint-initdb.d/01-schema.sql
+      - ./init-db.sql:/docker-entrypoint-initdb.d/01-schema.sql
     command: >
       postgres
       -c timezone=Europe/Istanbul

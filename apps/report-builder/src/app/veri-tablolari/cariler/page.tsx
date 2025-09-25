@@ -16,6 +16,8 @@ import {
 } from '@/components/ui/table';
 import { fetchCariler, type PaginationParams, type CariItem } from '@/lib/api-client';
 import { generatePaginationText } from '@/lib/turkish-utils';
+import { exportCarilerToExcel } from '@/lib/excel-utils';
+import { ExportButton } from '@/components/ui/export-button';
 import { TableLoading } from '@/components/ui/loading';
 import { APIError } from '@/components/ui/error';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
@@ -24,6 +26,7 @@ export default function CarilerPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [searchTerm, setSearchTerm] = useState('');
+  const [pageInputValue, setPageInputValue] = useState('');
 
   const queryParams: PaginationParams = {
     page: currentPage,
@@ -34,16 +37,46 @@ export default function CarilerPage() {
   const { data, isLoading, error, isError } = useQuery({
     queryKey: ['cariler', queryParams],
     queryFn: () => fetchCariler(queryParams),
-    keepPreviousData: true,
+    placeholderData: (previousData) => previousData,
   });
 
   const handlePageChange = (newPage: number) => {
     setCurrentPage(newPage);
   };
 
+  const handlePageInputChange = (page: number) => {
+    const totalPages = data?.totalPages || 1;
+    if (page >= 1 && page <= totalPages) {
+      setCurrentPage(page);
+      setPageInputValue('');
+    } else {
+      // Reset input if invalid
+      setPageInputValue('');
+    }
+  };
+
+  const handlePageInputKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const pageNum = parseInt(pageInputValue);
+      if (!isNaN(pageNum)) {
+        handlePageInputChange(pageNum);
+      } else {
+        setPageInputValue('');
+      }
+    }
+  };
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setCurrentPage(1); // Reset to first page when searching
+  };
+
+  const handleExport = async () => {
+    if (!data?.data || data.data.length === 0) {
+      throw new Error('No data to export');
+    }
+    exportCarilerToExcel(data.data);
   };
 
   if (isError) {
@@ -62,10 +95,7 @@ export default function CarilerPage() {
       <div className="space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-lg font-semibold mb-1">RAW_CARILER</h1>
-          <p className="text-sm text-muted-foreground mb-3">
-            Ham cari verileri - 7 iş kolonu (cari_kod, cari_unvan, cari_vdaire_no, cari_temsilci_kodu, adr_il, cari_doviz_cinsi, sync_status)
-          </p>
+          <h1 className="text-lg font-semibold mb-1">Cariler</h1>
         </div>
 
         {/* Search and Controls */}
@@ -82,6 +112,10 @@ export default function CarilerPage() {
                 />
               </div>
             </div>
+            <ExportButton 
+              onExport={handleExport} 
+              disabled={!data?.data || data.data.length === 0} 
+            />
             <Select value={pageSize.toString()} onValueChange={(value) => {
               setPageSize(Number(value));
               setCurrentPage(1);
@@ -114,7 +148,6 @@ export default function CarilerPage() {
                       <TableHead className="px-2 py-1 text-xs font-medium">Temsilci Kodu</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Adres İl</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Döviz Cinsi</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Sync Durumu</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -138,9 +171,6 @@ export default function CarilerPage() {
                         <TableCell className="px-2 py-0.5 text-xs">
                           {cari.cari_doviz_cinsi || '-'}
                         </TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs">
-                          {cari.sync_status || '-'}
-                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -162,9 +192,21 @@ export default function CarilerPage() {
                   >
                     <ChevronLeft className="h-3 w-3" />
                   </Button>
-                  <span className="text-xs text-muted-foreground px-2">
-                    {currentPage} / {data?.totalPages || 1}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      type="number"
+                      min="1"
+                      max={data?.totalPages || 1}
+                      value={pageInputValue}
+                      onChange={(e) => setPageInputValue(e.target.value)}
+                      onKeyPress={handlePageInputKeyPress}
+                      placeholder={currentPage.toString()}
+                      className="w-15 h-7 px-2 text-xs text-center"
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      / {data?.totalPages || 1}
+                    </span>
+                  </div>
                   <Button
                     variant="outline"
                     size="sm"

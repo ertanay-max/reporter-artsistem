@@ -53,7 +53,7 @@ export interface StokItem {
   sto_kat3_adi: string;
 }
 
-// Cariler data types - EXACT match with RAW_CARILER columns (10 columns)
+// Cariler data types - EXACT match with RAW_CARILER columns (6 columns)
 export interface CariItem {
   cari_kod: string;
   cari_unvan: string;
@@ -61,7 +61,6 @@ export interface CariItem {
   cari_temsilci_kodu: string;
   adr_il: string;
   cari_doviz_cinsi: string;
-  sync_status: string;
 }
 
 // Satislar data types - EXACT match with RAW_SATISLAR columns (42 columns)
@@ -232,7 +231,7 @@ export const carilerAPI = {
     // Request exactly the columns that backend returns
     const requestParams = {
       ...params,
-      columns: 'cari_kod,cari_unvan,cari_vdaire_no,cari_temsilci_kodu,adr_il,cari_doviz_cinsi,sync_status'
+      columns: 'cari_kod,cari_unvan,cari_vdaire_no,cari_temsilci_kodu,adr_il,cari_doviz_cinsi'
     };
     
     const { data: response } = await apiClient.get('/api/data/cariler', { params: requestParams });
@@ -365,6 +364,185 @@ export const fetchAlislar = async (params: PaginationParams) => {
 
 export const fetchEnvanter = async (params: PaginationParams) => {
   return envanterAPI.getAll(params);
+};
+
+// Brand data types - matching the API response
+export interface BrandItem {
+  id: number;
+  name: string;
+  record_count: number;
+  is_active: boolean;
+}
+
+export interface BrandsApiResponse {
+  brands: BrandItem[];
+  total: number;
+  search?: string;
+}
+
+// Brands API
+export const brandsAPI = {
+  getAll: async (params: { search?: string; limit?: number; page?: number } = {}): Promise<BrandsApiResponse> => {
+    const { data: response } = await apiClient.get('/api/filters/brands', { params });
+    
+    if (!response.success || !response.data) {
+      throw new Error('Invalid API response');
+    }
+    
+    return response.data as BrandsApiResponse;
+  },
+};
+
+// Generic brand fetcher for React Query
+export const fetchBrands = async (params: { search?: string; limit?: number; page?: number } = {}) => {
+  return brandsAPI.getAll(params);
+};
+
+// Cari filter data types - Enhanced with transaction stats
+export interface CariFilterItem {
+  cari_kod: string;
+  cari_unvan: string;
+  cari_doviz_cinsi: string;
+  // Transaction statistics for ranking and display
+  total_transactions?: number;
+  last_3_months_count?: number;
+  last_transaction_date?: string;
+}
+
+export interface CarilerApiResponse {
+  cariler: CariFilterItem[];
+  total: number;
+  search?: string;
+}
+
+// Cariler Filter API
+export const carilerFilterAPI = {
+  getAll: async (params: { search?: string; limit?: number; page?: number } = {}): Promise<CarilerApiResponse> => {
+    const { data: response } = await apiClient.get('/api/filters/cariler', { params });
+    
+    if (!response.success || !response.data) {
+      throw new Error('Invalid API response');
+    }
+    
+    return response.data as CarilerApiResponse;
+  },
+};
+
+// Generic cari filter fetcher for React Query - renamed to avoid conflict with data fetcher
+export const fetchCarilerFilter = async (params: { search?: string; limit?: number; page?: number } = {}) => {
+  return carilerFilterAPI.getAll(params);
+};
+
+// Category data types - Hierarchical structure for filtering
+export interface CategoryItem {
+  id: string;
+  name: string;
+  level: 1 | 2 | 3;
+  parent_id?: string;
+  children?: CategoryItem[];
+  is_available: boolean;
+  product_count: number;
+}
+
+export interface CategoriesApiResponse {
+  categories: CategoryItem[];
+  total: number;
+  search?: string;
+  hierarchical: CategoryItem[];
+}
+
+export interface FilteredCategoryItem {
+  id: string;
+  name: string;
+  level: 1 | 2 | 3;
+  parent_id?: string;
+  children?: FilteredCategoryItem[];
+  is_available: boolean;
+  product_count: number;
+  filtered_count: number;
+  filter_reason?: string;
+}
+
+export interface FilteredCategoriesApiResponse {
+  categories: FilteredCategoryItem[];
+  total: number;
+  filtered_total: number;
+  applied_filters: {
+    brands?: string[];
+    cariler?: string[];
+    date_range?: {
+      start_date?: string;
+      end_date?: string;
+    };
+  };
+  hierarchical: FilteredCategoryItem[];
+}
+
+// Categories API
+export const categoriesAPI = {
+  getAll: async (params: { 
+    search?: string; 
+    limit?: number; 
+    flat?: boolean; 
+    includeCount?: boolean 
+  } = {}): Promise<CategoriesApiResponse> => {
+    const { data: response } = await apiClient.get('/api/filters/categories', { params });
+    
+    if (!response.success || !response.data) {
+      throw new Error('Invalid API response');
+    }
+    
+    return response.data as CategoriesApiResponse;
+  },
+
+  getFiltered: async (params: { 
+    search?: string; 
+    limit?: number; 
+    flat?: boolean;
+    brands?: string[];
+    cariler?: string[];
+    start_date?: string;
+    end_date?: string;
+  } = {}): Promise<FilteredCategoriesApiResponse> => {
+    // Convert array parameters to comma-separated strings
+    const requestParams = {
+      ...params,
+      brands: params.brands?.length ? params.brands.join(',') : undefined,
+      cariler: params.cariler?.length ? params.cariler.join(',') : undefined,
+    };
+
+    const { data: response } = await apiClient.get('/api/filters/categories/filtered', { 
+      params: requestParams 
+    });
+    
+    if (!response.success || !response.data) {
+      throw new Error('Invalid API response');
+    }
+    
+    return response.data as FilteredCategoriesApiResponse;
+  }
+};
+
+// Generic category fetchers for React Query
+export const fetchCategories = async (params: { 
+  search?: string; 
+  limit?: number; 
+  flat?: boolean; 
+  includeCount?: boolean 
+} = {}) => {
+  return categoriesAPI.getAll(params);
+};
+
+export const fetchCategoriesFiltered = async (params: { 
+  search?: string; 
+  limit?: number; 
+  flat?: boolean;
+  brands?: string[];
+  cariler?: string[];
+  start_date?: string;
+  end_date?: string;
+} = {}) => {
+  return categoriesAPI.getFiltered(params);
 };
 
 export default apiClient;

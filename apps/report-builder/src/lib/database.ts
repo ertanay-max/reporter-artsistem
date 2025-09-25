@@ -21,7 +21,7 @@ const createDatabaseConfig = (): PoolConfig => {
     connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT || '10000'),
     
     // Turkish locale settings
-    options: '-c timezone=Europe/Istanbul -c lc_time=tr_TR.UTF-8 -c lc_monetary=tr_TR.UTF-8',
+    options: '-c timezone=Europe/Istanbul',
     
     // Application identification
     application_name: 'reporter-artsistem-app',
@@ -46,9 +46,7 @@ export function getPool(): Pool {
     // Add connection event listeners
     pool.on('connect', (client) => {
       console.log('Database connection established');
-      // Set Turkish locale for the session
-      client.query("SET lc_time = 'tr_TR.UTF-8'").catch(console.warn);
-      client.query("SET lc_monetary = 'tr_TR.UTF-8'").catch(console.warn);
+      // Set Turkish timezone for the session
       client.query("SET timezone = 'Europe/Istanbul'").catch(console.warn);
     });
 

@@ -15,7 +15,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { fetchEnvanter, type PaginationParams, type EnvanterItem } from '@/lib/api-client';
-import { generatePaginationText } from '@/lib/turkish-utils';
+import { generatePaginationText, formatTurkishMoney, formatCurrencyAmount, formatQuantity, formatTurkishNumber } from '@/lib/turkish-utils';
+import { exportEnvanterToExcel } from '@/lib/excel-utils';
+import { ExportButton } from '@/components/ui/export-button';
 import { TableLoading } from '@/components/ui/loading';
 import { APIError } from '@/components/ui/error';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
@@ -24,6 +26,7 @@ export default function EnvanterPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [searchTerm, setSearchTerm] = useState('');
+  const [pageInputValue, setPageInputValue] = useState('');
 
   const queryParams: PaginationParams = {
     page: currentPage,
@@ -34,16 +37,46 @@ export default function EnvanterPage() {
   const { data, isLoading, error, isError } = useQuery({
     queryKey: ['envanter', queryParams],
     queryFn: () => fetchEnvanter(queryParams),
-    keepPreviousData: true,
+    placeholderData: (previousData) => previousData,
   });
 
   const handlePageChange = (newPage: number) => {
     setCurrentPage(newPage);
   };
 
+  const handlePageInputChange = (page: number) => {
+    const totalPages = data?.totalPages || 1;
+    if (page >= 1 && page <= totalPages) {
+      setCurrentPage(page);
+      setPageInputValue('');
+    } else {
+      // Reset input if invalid
+      setPageInputValue('');
+    }
+  };
+
+  const handlePageInputKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const pageNum = parseInt(pageInputValue);
+      if (!isNaN(pageNum)) {
+        handlePageInputChange(pageNum);
+      } else {
+        setPageInputValue('');
+      }
+    }
+  };
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setCurrentPage(1); // Reset to first page when searching
+  };
+
+  const handleExport = async () => {
+    if (!data?.data || data.data.length === 0) {
+      throw new Error('No data to export');
+    }
+    exportEnvanterToExcel(data.data);
   };
 
   if (isError) {
@@ -62,10 +95,7 @@ export default function EnvanterPage() {
       <div className="space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-lg font-semibold mb-1">RAW_ENVANTER</h1>
-          <p className="text-sm text-muted-foreground mb-3">
-            Ham envanter verileri - 46 iş kolonu (stok_kodu, stok_adi, kat1-5, marka, urun_sorumlusu, eldeki_miktar, usd_maliyet, son_alistan_gecen_gun, envanter değerleri, son alış bilgileri, ciro/kar verileri, sipariş verileri, stok dağılım verileri)
-          </p>
+          <h1 className="text-lg font-semibold mb-1">Envanter</h1>
         </div>
 
         {/* Search and Controls */}
@@ -82,6 +112,10 @@ export default function EnvanterPage() {
                 />
               </div>
             </div>
+            <ExportButton 
+              onExport={handleExport} 
+              disabled={!data?.data || data.data.length === 0} 
+            />
             <Select value={pageSize.toString()} onValueChange={(value) => {
               setPageSize(Number(value));
               setCurrentPage(1);
@@ -110,11 +144,11 @@ export default function EnvanterPage() {
                     <TableRow className="h-8">
                       <TableHead className="px-2 py-1 text-xs font-medium">Stok Kodu</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Stok Adı</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat1</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat2</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat3</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat4</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat5</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 1</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 2</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 3</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 4</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 5</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Marka</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Ürün Sorumlusu</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium text-right">Eldeki Miktar</TableHead>
@@ -188,45 +222,45 @@ export default function EnvanterPage() {
                           <TableCell className="px-2 py-0.5 text-xs">{envanter.kat5 || '-'}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs">{envanter.marka || '-'}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs">{envanter.urun_sorumlusu || '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.eldeki_miktar === 'number' ? envanter.eldeki_miktar.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.usd_maliyet === 'number' ? envanter.usd_maliyet.toFixed(4) : '-'}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.eldeki_miktar)}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.usd_maliyet, 'USD')}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.son_alistan_gecen_gun === 'number' ? envanter.son_alistan_gecen_gun.toString() : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.envanter === 'number' ? envanter.envanter.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.envanter_360 === 'number' ? envanter.envanter_360.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.envanter_240 === 'number' ? envanter.envanter_240.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.envanter_120 === 'number' ? envanter.envanter_120.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.envanter_90 === 'number' ? envanter.envanter_90.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.envanter_60 === 'number' ? envanter.envanter_60.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.envanter_45 === 'number' ? envanter.envanter_45.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.envanter_30 === 'number' ? envanter.envanter_30.toFixed(2) : '-'}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.envanter, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.envanter_360, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.envanter_240, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.envanter_120, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.envanter_90, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.envanter_60, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.envanter_45, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.envanter_30, 'USD')}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs">{envanter.son_alis_tarihi || '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.son_alis_fiyat === 'number' ? envanter.son_alis_fiyat.toFixed(4) : '-'}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.son_alis_fiyat, 'USD')}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs">{envanter.son_alis_cari_kodu || '-'}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs">{envanter.son_alis_cari || '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.son_alis_miktar === 'number' ? envanter.son_alis_miktar.toFixed(2) : '-'}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.son_alis_miktar)}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs">{envanter.son_alis_vade || '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.ciro_3_ay_once === 'number' ? envanter.ciro_3_ay_once.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.kar_3_ay_once === 'number' ? envanter.kar_3_ay_once.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.ciro_2_ay_once === 'number' ? envanter.ciro_2_ay_once.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.kar_2_ay_once === 'number' ? envanter.kar_2_ay_once.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.ciro_1_ay_once === 'number' ? envanter.ciro_1_ay_once.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.kar_1_ay_once === 'number' ? envanter.kar_1_ay_once.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.ciro_mevcut_ay === 'number' ? envanter.ciro_mevcut_ay.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.kar_mevcut_ay === 'number' ? envanter.kar_mevcut_ay.toFixed(2) : '-'}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.ciro_3_ay_once, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.kar_3_ay_once, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.ciro_2_ay_once, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.kar_2_ay_once, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.ciro_1_ay_once, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.kar_1_ay_once, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.ciro_mevcut_ay, 'USD')}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(envanter.kar_mevcut_ay, 'USD')}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs">{envanter.ith_ics || '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.siparis === 'number' ? envanter.siparis.toFixed(2) : '-'}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.siparis)}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.sat_adet_3_ay_once === 'number' ? envanter.sat_adet_3_ay_once.toFixed(0) : '-'}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.sat_adet_2_ay_once === 'number' ? envanter.sat_adet_2_ay_once.toFixed(0) : '-'}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.sat_adet_1_ay_once === 'number' ? envanter.sat_adet_1_ay_once.toFixed(0) : '-'}</TableCell>
                           <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.sat_adet_mevcut_ay === 'number' ? envanter.sat_adet_mevcut_ay.toFixed(0) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.siparis_istanbul === 'number' ? envanter.siparis_istanbul.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.siparis_ankara === 'number' ? envanter.siparis_ankara.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.siparis_gaziantep === 'number' ? envanter.siparis_gaziantep.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.siparis_toplam === 'number' ? envanter.siparis_toplam.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.stok_istanbul === 'number' ? envanter.stok_istanbul.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.stok_ankara === 'number' ? envanter.stok_ankara.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.stok_gaziantep === 'number' ? envanter.stok_gaziantep.toFixed(2) : '-'}</TableCell>
-                          <TableCell className="px-2 py-0.5 text-xs text-right">{typeof envanter.stok_toplam === 'number' ? envanter.stok_toplam.toFixed(2) : '-'}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.siparis_istanbul)}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.siparis_ankara)}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.siparis_gaziantep)}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.siparis_toplam)}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.stok_istanbul)}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.stok_ankara)}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.stok_gaziantep)}</TableCell>
+                          <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(envanter.stok_toplam)}</TableCell>
                         </TableRow>
                       ))
                     )}
@@ -249,9 +283,21 @@ export default function EnvanterPage() {
                   >
                     <ChevronLeft className="h-3 w-3" />
                   </Button>
-                  <span className="text-xs text-muted-foreground px-2">
-                    {currentPage} / {data?.totalPages || 1}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      type="number"
+                      min="1"
+                      max={data?.totalPages || 1}
+                      value={pageInputValue}
+                      onChange={(e) => setPageInputValue(e.target.value)}
+                      onKeyPress={handlePageInputKeyPress}
+                      placeholder={currentPage.toString()}
+                      className="w-15 h-7 px-2 text-xs text-center"
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      / {data?.totalPages || 1}
+                    </span>
+                  </div>
                   <Button
                     variant="outline"
                     size="sm"

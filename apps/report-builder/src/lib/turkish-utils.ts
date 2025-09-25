@@ -1,8 +1,6 @@
-import { format } from 'date-fns';
-import { tr } from 'date-fns/locale';
-
 /**
  * Turkish localization utilities for the Reporter Artsistem application
+ * Date functions moved to date-utils.ts
  */
 
 // Currency formatter for Turkish Lira
@@ -25,19 +23,61 @@ export const formatTurkishNumber = (num: number | undefined | null, decimals: nu
   }).format(num);
 };
 
-// Date formatter for Turkish locale
+// Turkish money format (1.234,56) with 2 decimals
+export const formatTurkishMoney = (amount: number | undefined | null): string => {
+  if (amount === undefined || amount === null || isNaN(amount)) return '-';
+  return new Intl.NumberFormat('tr-TR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(amount);
+};
+
+// Currency symbol mapping
+export const getCurrencySymbol = (currency: string | undefined | null): string => {
+  if (!currency) return '₺';
+  
+  const currencyMap: { [key: string]: string } = {
+    'TRY': '₺',
+    'TL': '₺',
+    'YTL': '₺', // Old Turkish Lira format - convert to TL
+    'USD': '$',
+    'EUR': '€',
+    'GBP': '£'
+  };
+  
+  const upperCurrency = currency.toString().toUpperCase();
+  return currencyMap[upperCurrency] || currency.toString();
+};
+
+// Currency formatter with currency symbol (for USD, TRY, etc.)
+export const formatCurrencyAmount = (amount: number | undefined | null, currency: string): string => {
+  if (amount === undefined || amount === null || isNaN(amount)) return '-';
+  const formattedAmount = formatTurkishMoney(amount);
+  const symbol = getCurrencySymbol(currency);
+  return `${formattedAmount} ${symbol}`;
+};
+
+// Quantity formatter (integer format, no decimals)
+export const formatQuantity = (quantity: number | undefined | null): string => {
+  if (quantity === undefined || quantity === null || isNaN(quantity)) return '-';
+  return new Intl.NumberFormat('tr-TR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0
+  }).format(Math.floor(quantity));
+};
+
+// Date formatter for Turkish locale - DEPRECATED: Use date-utils.ts instead
 export const formatTurkishDate = (dateString: string | undefined | null, formatType: 'short' | 'long' | string = 'long'): string => {
   if (!dateString) return '-';
   try {
-    let formatStr: string;
+    const date = new Date(dateString);
     if (formatType === 'short') {
-      formatStr = 'dd.MM.yyyy';
+      return date.toLocaleDateString('tr-TR');
     } else if (formatType === 'long') {
-      formatStr = 'dd.MM.yyyy HH:mm';
+      return date.toLocaleDateString('tr-TR') + ' ' + date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
     } else {
-      formatStr = formatType; // Custom format string
+      return date.toLocaleDateString('tr-TR');
     }
-    return format(new Date(dateString), formatStr, { locale: tr });
   } catch {
     return '-';
   }
@@ -126,6 +166,10 @@ export const turkishDays = [
 export default {
   formatTurkishCurrency,
   formatTurkishNumber,
+  formatTurkishMoney,
+  formatCurrencyAmount,
+  getCurrencySymbol,
+  formatQuantity,
   formatTurkishDate,
   turkishStatusLabels,
   turkishBusinessTerms,

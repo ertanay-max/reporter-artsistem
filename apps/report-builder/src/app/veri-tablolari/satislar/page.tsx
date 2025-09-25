@@ -15,7 +15,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { fetchSatislar, type PaginationParams, type SatisItem } from '@/lib/api-client';
-import { generatePaginationText } from '@/lib/turkish-utils';
+import { generatePaginationText, formatTurkishMoney, formatCurrencyAmount, formatQuantity } from '@/lib/turkish-utils';
+import { exportSatislarToExcel } from '@/lib/excel-utils';
+import { ExportButton } from '@/components/ui/export-button';
 import { TableLoading } from '@/components/ui/loading';
 import { APIError } from '@/components/ui/error';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
@@ -24,6 +26,7 @@ export default function SatislarPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [searchTerm, setSearchTerm] = useState('');
+  const [pageInputValue, setPageInputValue] = useState('');
 
   const queryParams: PaginationParams = {
     page: currentPage,
@@ -34,16 +37,46 @@ export default function SatislarPage() {
   const { data, isLoading, error, isError } = useQuery({
     queryKey: ['satislar', queryParams],
     queryFn: () => fetchSatislar(queryParams),
-    keepPreviousData: true,
+    placeholderData: (previousData) => previousData,
   });
 
   const handlePageChange = (newPage: number) => {
     setCurrentPage(newPage);
   };
 
+  const handlePageInputChange = (page: number) => {
+    const totalPages = data?.totalPages || 1;
+    if (page >= 1 && page <= totalPages) {
+      setCurrentPage(page);
+      setPageInputValue('');
+    } else {
+      // Reset input if invalid
+      setPageInputValue('');
+    }
+  };
+
+  const handlePageInputKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const pageNum = parseInt(pageInputValue);
+      if (!isNaN(pageNum)) {
+        handlePageInputChange(pageNum);
+      } else {
+        setPageInputValue('');
+      }
+    }
+  };
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setCurrentPage(1); // Reset to first page when searching
+  };
+
+  const handleExport = async () => {
+    if (!data?.data || data.data.length === 0) {
+      throw new Error('No data to export');
+    }
+    exportSatislarToExcel(data.data);
   };
 
   if (isError) {
@@ -62,10 +95,7 @@ export default function SatislarPage() {
       <div className="space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-lg font-semibold mb-1">RAW_SATISLAR</h1>
-          <p className="text-sm text-muted-foreground mb-3">
-            Ham satış verileri - 40 iş kolonu (seri, fatNo, tarih, yil, ay, gun, vade, carI_KODU, carI_UNVANI, satici, temsilci, marka, temelKat, kat1, kat2, kat3, kat4, kat5, stoK_KODU, stoK_ADI, miktar, doviz, alis, satis, usD_ALIS, usD_SATIS, satiS_TUTAR, b_KAR, toplaM_KAR, kaynak, vkn, sevK_ILCE, sevK_IL, sevK_ULKE, carI_ILCE, carI_IL, carI_ULKE, depO_NO, stH_ADR_NO, tesliM_TURU)
-          </p>
+          <h1 className="text-lg font-semibold mb-1">Satışlar</h1>
         </div>
 
         {/* Search and Controls */}
@@ -82,6 +112,10 @@ export default function SatislarPage() {
                 />
               </div>
             </div>
+            <ExportButton 
+              onExport={handleExport} 
+              disabled={!data?.data || data.data.length === 0} 
+            />
             <Select value={pageSize.toString()} onValueChange={(value) => {
               setPageSize(Number(value));
               setCurrentPage(1);
@@ -120,10 +154,10 @@ export default function SatislarPage() {
                       <TableHead className="px-2 py-1 text-xs font-medium">Satıcı</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Temsilci</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Marka</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Temel Kat</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat 1</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat 2</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat 3</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Temel Kategori</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 1</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 2</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 3</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Kat 4</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Kat 5</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Stok Kodu</TableHead>
@@ -135,7 +169,7 @@ export default function SatislarPage() {
                       <TableHead className="px-2 py-1 text-xs font-medium text-right">USD Alış</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium text-right">USD Satış</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium text-right">Satış Tutar</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium text-right">B Kar</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium text-right">Birim Kar</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium text-right">Toplam Kar</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Kaynak</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">VKN</TableHead>
@@ -173,15 +207,15 @@ export default function SatislarPage() {
                         <TableCell className="px-2 py-0.5 text-xs">{satis.kat5 || '-'}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{satis.stoK_KODU || '-'}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{satis.stoK_ADI || '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof satis.miktar === 'number' ? satis.miktar.toFixed(2) : '-'}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(satis.miktar)}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{satis.doviz || '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof satis.alis === 'number' ? satis.alis.toFixed(4) : '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof satis.satis === 'number' ? satis.satis.toFixed(4) : '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof satis.usD_ALIS === 'number' ? satis.usD_ALIS.toFixed(4) : '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof satis.usD_SATIS === 'number' ? satis.usD_SATIS.toFixed(4) : '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof satis.satiS_TUTAR === 'number' ? satis.satiS_TUTAR.toFixed(2) : '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof satis.b_KAR === 'number' ? satis.b_KAR.toFixed(2) : '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof satis.toplaM_KAR === 'number' ? satis.toplaM_KAR.toFixed(2) : '-'}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(satis.alis, satis.doviz || '')}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(satis.satis, satis.doviz || '')}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(satis.usD_ALIS, 'USD')}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(satis.usD_SATIS, 'USD')}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(satis.satiS_TUTAR, 'USD')}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(satis.b_KAR, 'USD')}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(satis.toplaM_KAR, 'USD')}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{satis.kaynak || '-'}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{satis.vkn || '-'}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{satis.sevK_ILCE || '-'}</TableCell>
@@ -214,9 +248,21 @@ export default function SatislarPage() {
                   >
                     <ChevronLeft className="h-3 w-3" />
                   </Button>
-                  <span className="text-xs text-muted-foreground px-2">
-                    {currentPage} / {data?.totalPages || 1}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      type="number"
+                      min="1"
+                      max={data?.totalPages || 1}
+                      value={pageInputValue}
+                      onChange={(e) => setPageInputValue(e.target.value)}
+                      onKeyPress={handlePageInputKeyPress}
+                      placeholder={currentPage.toString()}
+                      className="w-15 h-7 px-2 text-xs text-center"
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      / {data?.totalPages || 1}
+                    </span>
+                  </div>
                   <Button
                     variant="outline"
                     size="sm"

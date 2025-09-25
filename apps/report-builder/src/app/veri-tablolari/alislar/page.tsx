@@ -14,8 +14,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { fetchAlislar, type PaginationParams, type AlisItem } from '@/lib/api-client';
-import { generatePaginationText } from '@/lib/turkish-utils';
+import { fetchAlislar, type PaginationParams, type AlisItem, type ApiResponse } from '@/lib/api-client';
+import { generatePaginationText, formatTurkishMoney, formatCurrencyAmount, formatQuantity } from '@/lib/turkish-utils';
+import { exportAlislarToExcel } from '@/lib/excel-utils';
+import { ExportButton } from '@/components/ui/export-button';
 import { TableLoading } from '@/components/ui/loading';
 import { APIError } from '@/components/ui/error';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
@@ -24,6 +26,7 @@ export default function AlislarPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [searchTerm, setSearchTerm] = useState('');
+  const [pageInputValue, setPageInputValue] = useState('');
 
   const queryParams: PaginationParams = {
     page: currentPage,
@@ -31,19 +34,49 @@ export default function AlislarPage() {
     search: searchTerm || undefined,
   };
 
-  const { data, isLoading, error, isError } = useQuery({
+  const { data, isLoading, error, isError } = useQuery<ApiResponse<AlisItem>>({
     queryKey: ['alislar', queryParams],
     queryFn: () => fetchAlislar(queryParams),
-    keepPreviousData: true,
+    placeholderData: (previousData) => previousData,
   });
 
   const handlePageChange = (newPage: number) => {
     setCurrentPage(newPage);
   };
 
+  const handlePageInputChange = (page: number) => {
+    const totalPages = data?.totalPages || 1;
+    if (page >= 1 && page <= totalPages) {
+      setCurrentPage(page);
+      setPageInputValue('');
+    } else {
+      // Reset input if invalid
+      setPageInputValue('');
+    }
+  };
+
+  const handlePageInputKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const pageNum = parseInt(pageInputValue);
+      if (!isNaN(pageNum)) {
+        handlePageInputChange(pageNum);
+      } else {
+        setPageInputValue('');
+      }
+    }
+  };
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setCurrentPage(1); // Reset to first page when searching
+  };
+
+  const handleExport = async () => {
+    if (!data?.data || data.data.length === 0) {
+      throw new Error('No data to export');
+    }
+    exportAlislarToExcel(data.data);
   };
 
   if (isError) {
@@ -62,10 +95,7 @@ export default function AlislarPage() {
       <div className="space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-lg font-semibold mb-1">RAW_ALISLAR</h1>
-          <p className="text-sm text-muted-foreground mb-3">
-            Ham alış verileri - 30 iş kolonu (db, donem, yil, ay, tarih, seri, sira, fT_SERI, fT_SIRA, eF_NO, carI_KOD, carI_ADI, stoK_KOD, stoK_ADI, temeL_KATEGORI, kaT1, kaT2, kaT3, kaT4, kaT5, marka, miktar, aliş, aL_TUTAR, aL_DOVIZ, orj, stoK_DOVIZ, orjinaL_TOPLAM, vade, usD_TOPLAM)
-          </p>
+          <h1 className="text-lg font-semibold mb-1">Alışlar</h1>
         </div>
 
         {/* Search and Controls */}
@@ -82,6 +112,10 @@ export default function AlislarPage() {
                 />
               </div>
             </div>
+            <ExportButton 
+              onExport={handleExport} 
+              disabled={!data?.data || data.data.length === 0} 
+            />
             <Select value={pageSize.toString()} onValueChange={(value) => {
               setPageSize(Number(value));
               setCurrentPage(1);
@@ -123,9 +157,9 @@ export default function AlislarPage() {
                       <TableHead className="px-2 py-1 text-xs font-medium">Stok Kod</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Stok Adı</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Temel Kategori</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat 1</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat 2</TableHead>
-                      <TableHead className="px-2 py-1 text-xs font-medium">Kat 3</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 1</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 2</TableHead>
+                      <TableHead className="px-2 py-1 text-xs font-medium">Kategori 3</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Kat 4</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Kat 5</TableHead>
                       <TableHead className="px-2 py-1 text-xs font-medium">Marka</TableHead>
@@ -164,15 +198,15 @@ export default function AlislarPage() {
                         <TableCell className="px-2 py-0.5 text-xs">{alis.kaT4 || '-'}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{alis.kaT5 || '-'}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{alis.marka || '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof alis.miktar === 'number' ? alis.miktar.toFixed(2) : '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof alis.aliş === 'number' ? alis.aliş.toFixed(4) : '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof alis.aL_TUTAR === 'number' ? alis.aL_TUTAR.toFixed(2) : '-'}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatQuantity(alis.miktar)}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(alis.aliş, alis.aL_DOVIZ || '')}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(alis.aL_TUTAR, alis.aL_DOVIZ || '')}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{alis.aL_DOVIZ || '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof alis.orj === 'number' ? alis.orj.toFixed(4) : '-'}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(alis.orj, alis.stoK_DOVIZ || '')}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{alis.stoK_DOVIZ || '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof alis.orjinaL_TOPLAM === 'number' ? alis.orjinaL_TOPLAM.toFixed(2) : '-'}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(alis.orjinaL_TOPLAM, alis.stoK_DOVIZ || '')}</TableCell>
                         <TableCell className="px-2 py-0.5 text-xs">{alis.vade || '-'}</TableCell>
-                        <TableCell className="px-2 py-0.5 text-xs text-right">{typeof alis.usD_TOPLAM === 'number' ? alis.usD_TOPLAM.toFixed(2) : '-'}</TableCell>
+                        <TableCell className="px-2 py-0.5 text-xs text-right">{formatCurrencyAmount(alis.usD_TOPLAM, 'USD')}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -194,9 +228,21 @@ export default function AlislarPage() {
                   >
                     <ChevronLeft className="h-3 w-3" />
                   </Button>
-                  <span className="text-xs text-muted-foreground px-2">
-                    {currentPage} / {data?.totalPages || 1}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      type="number"
+                      min="1"
+                      max={data?.totalPages || 1}
+                      value={pageInputValue}
+                      onChange={(e) => setPageInputValue(e.target.value)}
+                      onKeyPress={handlePageInputKeyPress}
+                      placeholder={currentPage.toString()}
+                      className="w-15 h-7 px-2 text-xs text-center"
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      / {data?.totalPages || 1}
+                    </span>
+                  </div>
                   <Button
                     variant="outline"
                     size="sm"

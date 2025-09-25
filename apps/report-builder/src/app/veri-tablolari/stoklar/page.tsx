@@ -16,14 +16,27 @@ import {
 } from '@/components/ui/table';
 import { fetchStoklar, type PaginationParams, type StokItem } from '@/lib/api-client';
 import { generatePaginationText } from '@/lib/turkish-utils';
+import { exportStoklarToExcel } from '@/lib/excel-utils';
+import { ExportButton } from '@/components/ui/export-button';
 import { TableLoading } from '@/components/ui/loading';
 import { APIError } from '@/components/ui/error';
+import { MultiDateFilter, DateFilterState } from '@/components/ui/multi-date-filter';
+import { MultiSelectBrand, Brand } from '@/components/ui/multi-select-brand';
+import { MultiSelectCari, Cari } from '@/components/ui/multi-select-cari';
+import { MultiSelectCategory, Category } from '@/components/ui/multi-select-category';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 
 export default function StoklarPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [searchTerm, setSearchTerm] = useState('');
+  const [pageInputValue, setPageInputValue] = useState('');
+  
+  // Filter states
+  const [dateFilter, setDateFilter] = useState<DateFilterState>();
+  const [selectedBrands, setSelectedBrands] = useState<Brand[]>([]);
+  const [selectedCariler, setSelectedCariler] = useState<Cari[]>([]);
+  const [selectedCategories, setSelectedCategories] = useState<Category[]>([]);
 
   const queryParams: PaginationParams = {
     page: currentPage,
@@ -34,16 +47,46 @@ export default function StoklarPage() {
   const { data, isLoading, error, isError } = useQuery({
     queryKey: ['stoklar', queryParams],
     queryFn: () => fetchStoklar(queryParams),
-    keepPreviousData: true,
+    placeholderData: (previousData) => previousData,
   });
 
   const handlePageChange = (newPage: number) => {
     setCurrentPage(newPage);
   };
 
+  const handlePageInputChange = (page: number) => {
+    const totalPages = data?.totalPages || 1;
+    if (page >= 1 && page <= totalPages) {
+      setCurrentPage(page);
+      setPageInputValue('');
+    } else {
+      // Reset input if invalid
+      setPageInputValue('');
+    }
+  };
+
+  const handlePageInputKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const pageNum = parseInt(pageInputValue);
+      if (!isNaN(pageNum)) {
+        handlePageInputChange(pageNum);
+      } else {
+        setPageInputValue('');
+      }
+    }
+  };
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setCurrentPage(1); // Reset to first page when searching
+  };
+
+  const handleExport = async () => {
+    if (!data?.data || data.data.length === 0) {
+      throw new Error('No data to export');
+    }
+    exportStoklarToExcel(data.data);
   };
 
 
@@ -63,8 +106,46 @@ export default function StoklarPage() {
       <div className="space-y-3">
         {/* Controls */}
         <div className="p-2 border rounded">
-          <form onSubmit={handleSearch} className="flex gap-2">
-            <div className="flex-1">
+          <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-0.5">
+            {/* Tarih Filter - EN SOLDA */}
+            <div className="shrink-0">
+              <MultiDateFilter
+                value={dateFilter}
+                onChange={setDateFilter}
+                className="w-96"
+              />
+            </div>
+            
+            {/* Marka Filter */}
+            <div className="shrink-0">
+              <MultiSelectBrand
+                selectedBrands={selectedBrands}
+                onBrandsChange={setSelectedBrands}
+              />
+            </div>
+            
+            {/* Cari Filter */}
+            <div className="shrink-0">
+              <MultiSelectCari
+                selectedCariler={selectedCariler}
+                onCarilerChange={setSelectedCariler}
+                className="w-96"
+              />
+            </div>
+            
+            {/* Kategori Filter */}
+            <div className="shrink-0">
+              <MultiSelectCategory
+                selectedCategories={selectedCategories}
+                onCategoriesChange={setSelectedCategories}
+                selectedBrands={selectedBrands}
+                selectedCariler={selectedCariler}
+                className="w-60"
+              />
+            </div>
+            
+            {/* Arama */}
+            <div className="flex-1 min-w-32">
               <div className="relative">
                 <Search className="absolute left-2 top-1/2 transform -translate-y-1/2 text-muted-foreground h-3 w-3" />
                 <Input
@@ -75,19 +156,27 @@ export default function StoklarPage() {
                 />
               </div>
             </div>
-            <Select value={pageSize.toString()} onValueChange={(value) => {
-              setPageSize(Number(value));
-              setCurrentPage(1);
-            }}>
-              <SelectTrigger className="w-20 h-8 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="50">50</SelectItem>
-                <SelectItem value="100">100</SelectItem>
-                <SelectItem value="200">200</SelectItem>
-              </SelectContent>
-            </Select>
+            
+            {/* Export & PageSize */}
+            <div className="flex items-center gap-1 ml-auto">
+              <ExportButton 
+                onExport={handleExport} 
+                disabled={!data?.data || data.data.length === 0} 
+              />
+              <Select value={pageSize.toString()} onValueChange={(value) => {
+                setPageSize(Number(value));
+                setCurrentPage(1);
+              }}>
+                <SelectTrigger className="w-20 h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="50">50</SelectItem>
+                  <SelectItem value="100">100</SelectItem>
+                  <SelectItem value="200">200</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </form>
         </div>
 
@@ -167,9 +256,21 @@ export default function StoklarPage() {
                   >
                     <ChevronLeft className="h-3 w-3" />
                   </Button>
-                  <span className="text-xs text-muted-foreground px-2">
-                    {currentPage} / {data?.totalPages || 1}
-                  </span>
+                  <div className="flex items-center gap-1">
+                    <Input
+                      type="number"
+                      min="1"
+                      max={data?.totalPages || 1}
+                      value={pageInputValue}
+                      onChange={(e) => setPageInputValue(e.target.value)}
+                      onKeyPress={handlePageInputKeyPress}
+                      placeholder={currentPage.toString()}
+                      className="w-15 h-7 px-2 text-xs text-center"
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      / {data?.totalPages || 1}
+                    </span>
+                  </div>
                   <Button
                     variant="outline"
                     size="sm"

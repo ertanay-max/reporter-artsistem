@@ -11,7 +11,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { syncService, SyncStatus, SyncStage } from '@/lib/sync-service';
-import { websocketManager } from '@/lib/websocket-manager';
 import { withSecurity, APIKeyLevel, RequestSchemas, sanitizeQueryParams } from '@/lib/api-security';
 
 // Rate limiting store (in production, use Redis)
@@ -175,18 +174,7 @@ async function handleSyncStart(request: NextRequest) {
           requestId,
           duration: Date.now() - startTime
         });
-        websocketManager.broadcastSyncStatusUpdate(
-          SyncStatus.COMPLETED, 
-          result.status === SyncStatus.COMPLETED ? 
-            SyncStage.COMPLETING : 
-            SyncStage.FAILED,
-          `Sync ${result.success ? 'completed successfully' : 'failed'}`
-        );
-        
-        // Clear progress after 30 seconds to allow clients to see final state
-        setTimeout(() => {
-          websocketManager.clearSyncProgress();
-        }, 30000);
+        console.log(`✅ Sync completed successfully - using polling for real-time updates`);
       })
       .catch((error) => {
         console.error(`❌ Sync failed with error:`, {
@@ -195,15 +183,7 @@ async function handleSyncStart(request: NextRequest) {
           requestId,
           duration: Date.now() - startTime
         });
-        websocketManager.broadcastError(
-          'Sync operation failed', 
-          { error: error.message, timestamp: new Date().toISOString() }
-        );
-        
-        // Clear progress after 30 seconds
-        setTimeout(() => {
-          websocketManager.clearSyncProgress();
-        }, 30000);
+        console.error(`❌ Sync failed - polling will handle status updates`);
       });
 
     // Return immediate response that sync has started
@@ -219,12 +199,12 @@ async function handleSyncStart(request: NextRequest) {
         stage: 'STARTING',
         startTime: new Date().toISOString(),
         estimatedDuration: '15-30 minutes',
-        websocketAvailable: true,
+        pollingBased: true,
         safetyLevel: 'SNAPSHOT',
         integrated: true,
       },
       instructions: {
-        websocket: 'Connect to WebSocket for real-time progress updates',
+        polling: 'Use status endpoint for real-time progress updates',
         statusEndpoint: '/api/sync/status',
         logsEndpoint: '/api/sync/logs',
       },
@@ -236,7 +216,7 @@ async function handleSyncStart(request: NextRequest) {
       status: 202, // Accepted - processing started
       headers: {
         'X-Sync-Session': sessionId,
-        'X-WebSocket-Available': 'true',
+        'X-Polling-Based': 'true',
         'X-Safety-Level': 'SNAPSHOT',
         'X-Integrated-Sync': 'true',
         'X-Processing-Time': processingTime.toString(),
@@ -253,15 +233,7 @@ async function handleSyncStart(request: NextRequest) {
       clientId: getClientId(request)
     });
     
-    // Broadcast error to WebSocket clients
-    websocketManager.broadcastError(
-      'Failed to start sync operation',
-      { 
-        error: error instanceof Error ? error.message : String(error),
-        requestId,
-        timestamp: new Date().toISOString()
-      }
-    );
+    // Error logged for polling-based updates
     
     return NextResponse.json({
       success: false,

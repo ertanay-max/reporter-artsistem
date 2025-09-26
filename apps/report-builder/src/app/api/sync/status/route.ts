@@ -11,7 +11,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { syncService, SyncStatus } from '@/lib/sync-service';
-import { websocketManager } from '@/lib/websocket-manager';
 import { externalApiClient } from '@/lib/external-api-client';
 
 export async function GET(request: NextRequest) {
@@ -22,7 +21,7 @@ export async function GET(request: NextRequest) {
     const currentProgress = syncService.getCurrentProgress();
     
     // Get WebSocket connection statistics
-    const wsStats = websocketManager.getConnectionStats();
+    // Removed WebSocket dependency - using polling-based approach
     
     // Get external API backoff status
     const apiBackoffStatus = externalApiClient.getBackoffStatus();
@@ -30,10 +29,12 @@ export async function GET(request: NextRequest) {
     // Base response structure
     const response = {
       timestamp: new Date().toISOString(),
-      websocketStats: {
-        totalConnected: wsStats.totalConnected,
-        subscribedToSync: wsStats.subscribedToSync,
-        serverAvailable: true,
+      pollingStats: {
+        updateInterval: '2000ms',
+        connectionType: 'polling-based',
+        reliability: 'high',
+        complexity: 'low',
+        status: 'active'
       },
       externalApi: {
         backoffStatus: apiBackoffStatus,
@@ -114,7 +115,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    console.log(`📊 Status response: ${response.sync?.status || 'IDLE'} - ${wsStats.subscribedToSync} WebSocket subscribers`);
+    console.log(`📊 Status response: ${response.sync?.status || 'IDLE'} - polling-based updates`);
 
     return NextResponse.json({
       success: true,
@@ -123,7 +124,7 @@ export async function GET(request: NextRequest) {
       headers: {
         'Cache-Control': 'no-cache, no-store, must-revalidate',
         'X-Sync-Status': response.sync?.status || 'IDLE',
-        'X-WebSocket-Subscribers': wsStats.subscribedToSync.toString(),
+        'X-Polling-Based': 'true',
       }
     });
 

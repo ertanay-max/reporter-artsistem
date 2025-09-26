@@ -8,7 +8,8 @@ import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
-import { Save, RefreshCw, Eye, EyeOff, Database, Settings2, TrendingUp, ShoppingCart, Package, Users, BarChart3, Trash2 } from 'lucide-react';
+import { Save, RefreshCw, Eye, EyeOff, Database, Settings2, TrendingUp, ShoppingCart, Package, Users, BarChart3, Trash2, Activity } from 'lucide-react';
+import Link from 'next/link';
 
 // Column configuration for each table
 interface ColumnConfig {
@@ -278,6 +279,27 @@ export default function AyarlarPage() {
   return (
     <MainLayout>
       <div className="space-y-6">
+        {/* Ayarlar Submenu */}
+        <Card className="p-4">
+          <div className="flex items-center gap-4">
+            <h2 className="text-sm font-semibold text-muted-foreground">Ayarlar Menüsü:</h2>
+            <div className="flex gap-2">
+              <Button variant="default" size="sm" asChild>
+                <Link href="/ayarlar">
+                  <Database className="h-4 w-4 mr-2" />
+                  Veritabanı
+                </Link>
+              </Button>
+              <Button variant="outline" size="sm" asChild>
+                <Link href="/ayarlar/sync-servisleri">
+                  <Activity className="h-4 w-4 mr-2" />
+                  Sync Servisleri
+                </Link>
+              </Button>
+            </div>
+          </div>
+        </Card>
+
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">

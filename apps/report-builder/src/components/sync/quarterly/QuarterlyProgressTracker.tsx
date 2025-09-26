@@ -223,7 +223,6 @@ export function QuarterlyProgressTracker({
                     <div 
                       key={`${quarter.year}-${quarter.quarter}-${quarter.tableName}`}
                       className="flex items-center justify-between p-2 bg-accent rounded-lg border">
-                    >
                       <div className="flex items-center gap-3">
                         <Database className="w-4 h-4 text-accent-foreground" />
                         <div>
@@ -272,7 +271,6 @@ export function QuarterlyProgressTracker({
                     <div 
                       key={`${quarter.year}-${quarter.quarter}-${quarter.tableName}`}
                       className="flex items-center justify-between p-3 bg-destructive/5 rounded-lg border">
-                    >
                       <div className="flex items-center gap-3 flex-1">
                         <XCircle className="w-4 h-4 text-destructive" />
                         <div className="flex-1 min-w-0">

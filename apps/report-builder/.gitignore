@@ -39,3 +39,28 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Session and temporary files
+.session-info.json
+MEMORY_CONTEXT_STATE.json
+
+# Documentation and reports (temporary)
+AGENT_*.md
+CLAUDE_*.md
+*_SUCCESS_*.md
+*_COMPLETION_*.md
+*_IMPLEMENTATION_*.md
+*_COORDINATION*.md
+*_HANDOFF*.md
+*_STATUS*.md
+*_REPORT*.md
+*_PHASE*.md
+QUARTERLY_*.md
+PROJECT_*.md
+STARTUP_*.md
+QUICK_START_*.md
+IMPROVEMENT_*.md
+ERROR_HANDLING_MONITORING_SYSTEM.md
+
+# Shell scripts (session management)
+START_*_SESSION.sh

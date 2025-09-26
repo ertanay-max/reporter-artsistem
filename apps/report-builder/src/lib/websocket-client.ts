@@ -47,7 +47,7 @@ export class ClientWebSocketManager {
       // Dynamic import for client-side only
       const { io } = await import('socket.io-client');
       
-      this.socket = io(url || window.location.origin, {
+      this.socket = io(url || 'http://localhost:3001', {
         transports: ['websocket', 'polling'],
         timeout: 3000, // Reduced timeout to prevent hanging
         reconnection: false, // Disable reconnection to prevent hanging

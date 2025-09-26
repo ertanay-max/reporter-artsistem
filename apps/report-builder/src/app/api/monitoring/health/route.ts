@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withSecurity, APIKeyLevel } from '@/lib/api-security';
 import { apiLogger } from '@/lib/api-logger';
+import { withErrorHandling } from '@/lib/error-handling';
 import { 
   systemTablesCache, 
   syncStatusCache, 
@@ -154,9 +155,15 @@ async function handleHealthCheck(request: NextRequest) {
       components: Object.keys(healthData.components).length
     });
 
+    // Enhanced health response with system health indicators
+    const systemHealthIndicators = apiLogger.getSystemHealthIndicators();
+    
     return NextResponse.json({
       success: true,
-      data: healthData,
+      data: {
+        ...healthData,
+        systemHealth: systemHealthIndicators
+      },
       performance: {
         responseTime,
         checksPerformed: Object.keys(healthData.components).length
@@ -199,7 +206,10 @@ async function handleHealthCheck(request: NextRequest) {
 }
 
 // Apply security middleware with minimal restrictions for health checks
-export const GET = withSecurity(handleHealthCheck, {
-  requiresAuth: APIKeyLevel.READONLY,
-  rateLimit: { windowMs: 60 * 1000, maxRequests: 60 } // 1 request per second
-});
+export const GET = withSecurity(
+  withErrorHandling(handleHealthCheck, 'health_check', 'monitoring'), 
+  {
+    requiresAuth: APIKeyLevel.READONLY,
+    rateLimit: { windowMs: 60 * 1000, maxRequests: 60 } // 1 request per second
+  }
+);

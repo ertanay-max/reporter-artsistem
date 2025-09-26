@@ -374,7 +374,7 @@ export class ClientWebSocketManager {
       // Dynamic import for client-side only
       const { io } = await import('socket.io-client');
       
-      this.socket = io(url || window.location.origin, {
+      this.socket = io(url || 'http://localhost:3001', {
         transports: ['websocket', 'polling'],
         timeout: 10000,
         autoConnect: true,

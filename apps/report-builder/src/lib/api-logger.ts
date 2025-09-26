@@ -1,9 +1,10 @@
 /**
- * Structured API Logger
- * Advanced logging system for Reporter Artsistem APIs
+ * Enhanced Structured API Logger v2.0
+ * Comprehensive logging system with error categorization, performance metrics, and monitoring integration
  */
 
 import { NextRequest } from 'next/server';
+import { ErrorCategory, ErrorSeverity, errorHandler } from './error-handling';
 
 export enum LogLevel {
   DEBUG = 'debug',
@@ -21,6 +22,10 @@ export interface LogEntry {
   metadata?: Record<string, any>;
   performance?: PerformanceData;
   error?: ErrorData;
+  errorCategory?: ErrorCategory;
+  errorSeverity?: ErrorSeverity;
+  traceId?: string;
+  spanId?: string;
 }
 
 export interface LogContext {
@@ -142,7 +147,7 @@ class APILogger {
   }
 
   /**
-   * Log API errors
+   * Log API errors with enhanced categorization
    */
   logError(
     context: LogContext,
@@ -159,17 +164,35 @@ class APILogger {
           statusCode
         };
 
+    // Enhanced error with categorization
+    const enhancedError = errorHandler.createEnhancedError(
+      typeof error === 'string' ? new Error(error) : error,
+      {
+        operation: 'api_request',
+        component: 'api_logger',
+        requestId: context.requestId,
+        apiEndpoint: context.endpoint,
+        environment: process.env.NODE_ENV || 'development'
+      }
+    );
+
     this.addLog({
       timestamp: new Date().toISOString(),
       level: LogLevel.ERROR,
       message: `API Error: ${context.endpoint} - ${errorData.message}`,
       context,
       error: errorData,
+      errorCategory: enhancedError.category,
+      errorSeverity: enhancedError.severity,
+      traceId: this.generateTraceId(),
+      spanId: this.generateSpanId(),
       metadata: {
         ...metadata,
         phase: 'error',
         errorType: errorData.name,
-        statusCode
+        statusCode,
+        recoveryAction: enhancedError.recoveryAction,
+        retryable: enhancedError.retryable
       }
     });
   }
@@ -460,6 +483,177 @@ class APILogger {
     const ip = forwarded ? forwarded.split(',')[0].trim() : realIp || 'unknown';
     
     return `${ip}_${Buffer.from(req.headers.get('user-agent') || '').toString('base64').substring(0, 8)}`;
+  }
+
+  private generateTraceId(): string {
+    return `trace_${Date.now()}_${Math.random().toString(36).substr(2, 16)}`;
+  }
+
+  private generateSpanId(): string {
+    return `span_${Math.random().toString(36).substr(2, 12)}`;
+  }
+
+  /**
+   * Enhanced error metrics tracking
+   */
+  getErrorMetrics(timeWindowMinutes: number = 60): {
+    totalErrors: number;
+    errorsByCategory: Record<string, number>;
+    errorsBySeverity: Record<string, number>;
+    errorTrends: {
+      increasing: boolean;
+      changePercent: number;
+    };
+    topErrorMessages: Array<{ message: string; count: number }>;
+    recoveryStats: {
+      retryableErrors: number;
+      successfulRecoveries: number;
+    };
+  } {
+    const cutoff = new Date(Date.now() - timeWindowMinutes * 60 * 1000);
+    const recentLogs = this.getRecentLogs(timeWindowMinutes, LogLevel.ERROR);
+    
+    // Previous period for trend analysis
+    const previousCutoff = new Date(Date.now() - (timeWindowMinutes * 2) * 60 * 1000);
+    const previousLogs = this.logs.filter(log => {
+      const logTime = new Date(log.timestamp);
+      return logTime >= previousCutoff && logTime < cutoff && log.level === LogLevel.ERROR;
+    });
+
+    // Group by category
+    const errorsByCategory: Record<string, number> = {};
+    const errorsBySeverity: Record<string, number> = {};
+    const errorMessageCounts = new Map<string, number>();
+
+    recentLogs.forEach(log => {
+      if (log.errorCategory) {
+        errorsByCategory[log.errorCategory] = (errorsByCategory[log.errorCategory] || 0) + 1;
+      }
+      if (log.errorSeverity) {
+        errorsBySeverity[log.errorSeverity] = (errorsBySeverity[log.errorSeverity] || 0) + 1;
+      }
+      
+      // Track error message frequency
+      const shortMessage = log.message.substring(0, 100);
+      errorMessageCounts.set(shortMessage, (errorMessageCounts.get(shortMessage) || 0) + 1);
+    });
+
+    // Top error messages
+    const topErrorMessages = Array.from(errorMessageCounts.entries())
+      .map(([message, count]) => ({ message, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+
+    // Recovery stats
+    const retryableErrors = recentLogs.filter(log => log.metadata?.retryable).length;
+    const successfulRecoveries = recentLogs.filter(log => log.metadata?.recoverySuccess).length;
+
+    // Trend analysis
+    const changePercent = previousLogs.length > 0 
+      ? ((recentLogs.length - previousLogs.length) / previousLogs.length) * 100
+      : 0;
+
+    return {
+      totalErrors: recentLogs.length,
+      errorsByCategory,
+      errorsBySeverity,
+      errorTrends: {
+        increasing: changePercent > 10,
+        changePercent
+      },
+      topErrorMessages,
+      recoveryStats: {
+        retryableErrors,
+        successfulRecoveries
+      }
+    };
+  }
+
+  /**
+   * System health indicators based on logs
+   */
+  getSystemHealthIndicators(): {
+    overallHealth: 'healthy' | 'warning' | 'critical';
+    indicators: {
+      errorRate: number;
+      avgResponseTime: number;
+      memoryUsage: number;
+      apiAvailability: number;
+    };
+    issues: Array<{
+      type: string;
+      severity: string;
+      description: string;
+      recommendation: string;
+    }>;
+  } {
+    const recentStats = this.getPerformanceStats(15); // Last 15 minutes
+    const errorMetrics = this.getErrorMetrics(15);
+    const issues: Array<{ type: string; severity: string; description: string; recommendation: string }> = [];
+
+    // Determine overall health
+    let overallHealth: 'healthy' | 'warning' | 'critical' = 'healthy';
+
+    // Check error rate
+    if (recentStats.errorRate > 10) {
+      overallHealth = 'critical';
+      issues.push({
+        type: 'HIGH_ERROR_RATE',
+        severity: 'critical',
+        description: `Error rate is ${recentStats.errorRate.toFixed(1)}% (threshold: 10%)`,
+        recommendation: 'Investigate recent changes, check external dependencies'
+      });
+    } else if (recentStats.errorRate > 5) {
+      overallHealth = overallHealth === 'healthy' ? 'warning' : overallHealth;
+      issues.push({
+        type: 'ELEVATED_ERROR_RATE',
+        severity: 'warning',
+        description: `Error rate is ${recentStats.errorRate.toFixed(1)}% (threshold: 5%)`,
+        recommendation: 'Monitor closely, consider scaling if trend continues'
+      });
+    }
+
+    // Check response time
+    if (recentStats.averageResponseTime > 2000) {
+      overallHealth = 'critical';
+      issues.push({
+        type: 'SLOW_RESPONSE_TIME',
+        severity: 'critical',
+        description: `Average response time is ${recentStats.averageResponseTime.toFixed(0)}ms (threshold: 2000ms)`,
+        recommendation: 'Optimize queries, scale resources, enable caching'
+      });
+    } else if (recentStats.averageResponseTime > 1000) {
+      overallHealth = overallHealth === 'healthy' ? 'warning' : overallHealth;
+      issues.push({
+        type: 'ELEVATED_RESPONSE_TIME',
+        severity: 'warning', 
+        description: `Average response time is ${recentStats.averageResponseTime.toFixed(0)}ms (threshold: 1000ms)`,
+        recommendation: 'Consider performance optimizations'
+      });
+    }
+
+    // Calculate API availability
+    const apiAvailability = recentStats.totalRequests > 0 
+      ? ((recentStats.totalRequests - (recentStats.totalRequests * recentStats.errorRate / 100)) / recentStats.totalRequests) * 100
+      : 100;
+
+    return {
+      overallHealth,
+      indicators: {
+        errorRate: recentStats.errorRate,
+        avgResponseTime: recentStats.averageResponseTime,
+        memoryUsage: this.getMemoryUsage(),
+        apiAvailability
+      },
+      issues
+    };
+  }
+
+  private getMemoryUsage(): number {
+    if (typeof process !== 'undefined' && process.memoryUsage) {
+      return process.memoryUsage().heapUsed / 1024 / 1024; // MB
+    }
+    return 0;
   }
 }
 

@@ -17,14 +17,18 @@
 import { Pool, PoolClient } from 'pg';
 import { getPool, executeQuery } from './database';
 import { externalApiClient, ExternalApiError, ApiErrorType } from './external-api-client';
+import { retryManager } from './retry-manager';
+import { errorHandler, ErrorCategory } from './error-handling';
 
 // Sync Configuration
 const SYNC_CONFIG = {
   CHUNK_SIZE: 5000,
   PROGRESS_UPDATE_FREQUENCY: 1500, // Update progress every 1500 records
   MAX_SYNC_DURATION: 30 * 60 * 1000, // 30 minutes maximum
-  SYNC_INTERVAL: 15 * 60 * 1000, // 15 minutes
+  SYNC_INTERVAL: 2 * 60 * 60 * 1000, // 2 hours
   TRANSACTION_TIMEOUT: 10 * 60 * 1000, // 10 minutes per transaction
+  RETRY_ATTEMPTS: 3, // Number of retry attempts
+  RETRY_DELAY: 10 * 60 * 1000, // 10 minutes delay between retries
 } as const;
 
 // Table definitions - EXACT match with database schema
@@ -400,9 +404,34 @@ export class SyncService {
   }
 
   /**
-   * Sync individual table with complete transaction safety
+   * Sync individual table with enhanced error handling and retry logic
    */
   private async syncTable(
+    plan: {
+      tableName: string;
+      operationType: SyncOperationType;
+      beginDate?: string;
+    },
+    progressCallback: (processed: number, total: number) => void
+  ): Promise<TableSyncResult> {
+    return retryManager.retrySyncOperation(
+      async () => {
+        return await this.performSyncTableOperation(plan, progressCallback);
+      },
+      plan.tableName
+    ).then(result => {
+      if (result.success) {
+        return result.result!;
+      } else {
+        throw result.error!;
+      }
+    });
+  }
+
+  /**
+   * Core sync table operation with comprehensive error handling
+   */
+  private async performSyncTableOperation(
     plan: {
       tableName: string;
       operationType: SyncOperationType;
@@ -416,53 +445,33 @@ export class SyncService {
     let tempTableName: string | null = null;
 
     try {
-      // Get data from external API
+      // Get data from external API with error handling
       console.log(`📡 Fetching data for ${plan.tableName}...`);
       
-      let data: any[] = [];
-      
-      switch (plan.tableName) {
-        case TABLES.RAW_STOKLAR:
-          const stoklar = await externalApiClient.getAktifStoklar();
-          data = stoklar.stoklar;
-          break;
-          
-        case TABLES.RAW_CARILER:
-          const cariler = await externalApiClient.getAktifCariler();
-          data = cariler.cariler;
-          break;
-          
-        case TABLES.RAW_ENVANTER:
-          const envanter = await externalApiClient.getEnvanter();
-          data = envanter.envanter;
-          break;
-          
-        case TABLES.RAW_SATISLAR:
-          const satislar = await externalApiClient.getSatislar(plan.beginDate!);
-          data = satislar.satislar;
-          break;
-          
-        case TABLES.RAW_ALISLAR:
-          const alislar = await externalApiClient.getAlislar(plan.beginDate!);
-          data = alislar.alislar;
-          break;
-      }
+      const data = await this.fetchTableData(plan);
 
       if (!Array.isArray(data)) {
-        throw new Error(`Invalid data format received for ${plan.tableName}`);
+        const error = new Error(`Invalid data format received for ${plan.tableName}`);
+        await errorHandler.handleError(error, {
+          operation: 'sync_table',
+          component: 'sync_service',
+          tableName: plan.tableName,
+          environment: process.env.NODE_ENV || 'development'
+        }, ErrorCategory.DATA_VALIDATION);
+        throw error;
       }
 
       console.log(`📊 Retrieved ${data.length.toLocaleString('tr-TR')} records for ${plan.tableName}`);
       this.currentSync!.statistics.apiCallsSuccessful++;
 
-      // Get database client with transaction
-      client = await this.pool.connect();
+      // Get database client with enhanced error handling
+      client = await this.getDatabaseClientWithRetry();
       await client.query('BEGIN');
       await client.query(`SET statement_timeout = ${SYNC_CONFIG.TRANSACTION_TIMEOUT}`);
 
       // Create temporary table for atomic operation
       tempTableName = `temp_${plan.tableName}_${Date.now()}`;
-      await this.createTempTable(client, plan.tableName, tempTableName);
+      await this.createTempTableWithRetry(client, plan.tableName, tempTableName);
 
       console.log(`🔄 Processing ${data.length.toLocaleString('tr-TR')} records in chunks of ${SYNC_CONFIG.CHUNK_SIZE.toLocaleString('tr-TR')}`);
 
@@ -475,8 +484,8 @@ export class SyncService {
       for (let i = 0; i < totalRecords; i += SYNC_CONFIG.CHUNK_SIZE) {
         const chunk = data.slice(i, i + SYNC_CONFIG.CHUNK_SIZE);
         
-        // Insert chunk into temporary table
-        const insertResult = await this.insertChunk(client, tempTableName, chunk, plan.tableName);
+        // Insert chunk with retry logic
+        const insertResult = await this.insertChunkWithRetry(client, tempTableName, chunk, plan.tableName);
         insertedRecords += insertResult.insertedRows;
         processedRecords += chunk.length;
         chunksProcessed++;
@@ -488,23 +497,13 @@ export class SyncService {
         }
       }
 
-      // ATOMIC REPLACEMENT: Drop old table and rename temp table
+      // ATOMIC REPLACEMENT with error handling
       console.log(`🔄 Executing atomic table replacement for ${plan.tableName}...`);
       
-      if (plan.operationType === SyncOperationType.FULL_REPLACE) {
-        // Full replace: drop and rename
-        await client.query(`DROP TABLE IF EXISTS ${plan.tableName}`);
-        await client.query(`ALTER TABLE ${tempTableName} RENAME TO ${plan.tableName.replace('temp_', '').split('_').slice(-2).join('_')}`);
-      } else {
-        // Date-based replace: delete old data and insert new
-        await client.query(`DELETE FROM ${plan.tableName} WHERE tarih >= $1`, [this.parseBeginDate(plan.beginDate!)]);
-        await client.query(`INSERT INTO ${plan.tableName} SELECT * FROM ${tempTableName}`);
-        await client.query(`DROP TABLE ${tempTableName}`);
-      }
+      await this.performAtomicReplacement(client, plan, tempTableName);
 
-      // Commit transaction
-      await client.query('COMMIT');
-      console.log(`✅ Transaction committed successfully for ${plan.tableName}`);
+      // Commit transaction with retry
+      await this.commitTransactionWithRetry(client, plan.tableName);
 
       const duration = Date.now() - startTime;
 
@@ -519,15 +518,8 @@ export class SyncService {
       };
 
     } catch (error) {
-      // CRITICAL: Rollback on any error
-      if (client) {
-        try {
-          await client.query('ROLLBACK');
-          console.log(`🔄 Transaction rolled back for ${plan.tableName}`);
-        } catch (rollbackError) {
-          console.error(`❌ Rollback failed for ${plan.tableName}:`, rollbackError);
-        }
-      }
+      // Enhanced error handling and rollback
+      await this.handleSyncTableError(error, client, plan.tableName);
 
       this.currentSync!.statistics.apiCallsFailed++;
       
@@ -552,6 +544,211 @@ export class SyncService {
   }
 
   /**
+   * Fetch table data with error categorization
+   */
+  private async fetchTableData(plan: { tableName: string; beginDate?: string }): Promise<any[]> {
+    try {
+      switch (plan.tableName) {
+        case TABLES.RAW_STOKLAR:
+          const stoklar = await externalApiClient.getAktifStoklar();
+          return stoklar.stoklar;
+          
+        case TABLES.RAW_CARILER:
+          const cariler = await externalApiClient.getAktifCariler();
+          return cariler.cariler;
+          
+        case TABLES.RAW_ENVANTER:
+          const envanter = await externalApiClient.getEnvanter();
+          return envanter.envanter;
+          
+        case TABLES.RAW_SATISLAR:
+          const satislar = await externalApiClient.getSatislar(plan.beginDate!);
+          return satislar.satislar;
+          
+        case TABLES.RAW_ALISLAR:
+          const alislar = await externalApiClient.getAlislar(plan.beginDate!);
+          return alislar.alislar;
+
+        default:
+          throw new Error(`Unknown table: ${plan.tableName}`);
+      }
+    } catch (error) {
+      await errorHandler.handleError(error as Error, {
+        operation: 'fetch_table_data',
+        component: 'sync_service',
+        tableName: plan.tableName,
+        environment: process.env.NODE_ENV || 'development'
+      }, ErrorCategory.EXTERNAL_API);
+      throw error;
+    }
+  }
+
+  /**
+   * Get database client with retry logic
+   */
+  private async getDatabaseClientWithRetry(): Promise<PoolClient> {
+    const result = await retryManager.retryDatabaseOperation(
+      async () => {
+        return await this.pool.connect();
+      },
+      'get_database_client'
+    );
+
+    if (!result.success) {
+      throw result.error!;
+    }
+
+    return result.result!;
+  }
+
+  /**
+   * Create temp table with retry logic
+   */
+  private async createTempTableWithRetry(client: PoolClient, sourceTable: string, tempTable: string): Promise<void> {
+    const result = await retryManager.retryDatabaseOperation(
+      async () => {
+        await client.query(`CREATE TABLE ${tempTable} (LIKE ${sourceTable} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)`);
+        console.log(`📋 Created temporary table: ${tempTable}`);
+      },
+      'create_temp_table',
+      tempTable
+    );
+
+    if (!result.success) {
+      throw result.error!;
+    }
+  }
+
+  /**
+   * Insert chunk with retry logic
+   */
+  private async insertChunkWithRetry(
+    client: PoolClient, 
+    tableName: string, 
+    chunk: any[], 
+    sourceTableName: string
+  ): Promise<{ insertedRows: number }> {
+    const result = await retryManager.retryDatabaseOperation(
+      async () => {
+        return await this.insertChunk(client, tableName, chunk, sourceTableName);
+      },
+      'insert_chunk',
+      tableName
+    );
+
+    if (!result.success) {
+      throw result.error!;
+    }
+
+    return result.result!;
+  }
+
+  /**
+   * Perform atomic replacement with enhanced error handling and dependency management
+   */
+  private async performAtomicReplacement(
+    client: PoolClient,
+    plan: { tableName: string; operationType: SyncOperationType; beginDate?: string },
+    tempTableName: string
+  ): Promise<void> {
+    const result = await retryManager.retryDatabaseOperation(
+      async () => {
+        if (plan.operationType === SyncOperationType.FULL_REPLACE) {
+          // Use the safe table replacement function for full replace
+          console.log(`🔄 Using safe table replacement for ${plan.tableName}`);
+          
+          const replacementResult = await client.query(`
+            SELECT safe_table_replacement($1, $2, $3) as success
+          `, [plan.tableName, tempTableName, 'FULL_REPLACE']);
+          
+          const success = replacementResult.rows[0]?.success;
+          if (!success) {
+            throw new Error(`Safe table replacement failed for ${plan.tableName}`);
+          }
+          
+          // Recreate indexes for performance
+          await this.recreateTableIndexes(client, plan.tableName);
+          
+        } else {
+          // Date-based replace: delete old data and insert new
+          console.log(`🔄 Performing date-based replacement for ${plan.tableName}`);
+          
+          // Validate date parameter
+          const validDate = await client.query(`
+            SELECT validate_date_parameter($1) as valid_date
+          `, [plan.beginDate!]);
+          
+          const parsedDate = validDate.rows[0]?.valid_date;
+          if (!parsedDate) {
+            throw new Error(`Invalid date parameter: ${plan.beginDate}`);
+          }
+          
+          await client.query(`DELETE FROM ${plan.tableName} WHERE tarih >= $1`, [parsedDate]);
+          await client.query(`INSERT INTO ${plan.tableName} SELECT * FROM ${tempTableName}`);
+          await client.query(`DROP TABLE ${tempTableName}`);
+        }
+      },
+      'atomic_replacement',
+      plan.tableName
+    );
+
+    if (!result.success) {
+      throw result.error!;
+    }
+  }
+
+  /**
+   * Commit transaction with retry logic
+   */
+  private async commitTransactionWithRetry(client: PoolClient, tableName: string): Promise<void> {
+    const result = await retryManager.retryDatabaseOperation(
+      async () => {
+        await client.query('COMMIT');
+        console.log(`✅ Transaction committed successfully for ${tableName}`);
+      },
+      'commit_transaction',
+      tableName
+    );
+
+    if (!result.success) {
+      throw result.error!;
+    }
+  }
+
+  /**
+   * Enhanced error handling for sync table operations
+   */
+  private async handleSyncTableError(error: any, client: PoolClient | null, tableName: string): Promise<void> {
+    // Handle the error with proper categorization
+    await errorHandler.handleError(error, {
+      operation: 'sync_table_operation',
+      component: 'sync_service',
+      tableName,
+      environment: process.env.NODE_ENV || 'development'
+    });
+
+    // Attempt rollback with retry logic
+    if (client) {
+      try {
+        const rollbackResult = await retryManager.retryDatabaseOperation(
+          async () => {
+            await client.query('ROLLBACK');
+            console.log(`🔄 Transaction rolled back for ${tableName}`);
+          },
+          'rollback_transaction',
+          tableName
+        );
+
+        if (!rollbackResult.success) {
+          console.error(`❌ Rollback failed for ${tableName}:`, rollbackResult.error);
+        }
+      } catch (rollbackError) {
+        console.error(`❌ Critical: Rollback error handling failed for ${tableName}:`, rollbackError);
+      }
+    }
+  }
+
+  /**
    * Create temporary table with same structure as target table
    */
   private async createTempTable(client: PoolClient, sourceTable: string, tempTable: string): Promise<void> {
@@ -560,7 +757,7 @@ export class SyncService {
   }
 
   /**
-   * Insert data chunk into table with type safety
+   * Insert data chunk into table with enhanced type safety and column validation
    */
   private async insertChunk(
     client: PoolClient, 
@@ -572,9 +769,55 @@ export class SyncService {
 
     // Get column information from the first record
     const firstRecord = chunk[0];
-    const columns = Object.keys(firstRecord);
+    let columns = Object.keys(firstRecord);
     
-    // Create parameterized query
+    // Validate column mapping for critical tables
+    if (sourceTableName === 'raw_envanter') {
+      // Check for the known case sensitivity issue
+      if (columns.includes('stoK_KODU') && !columns.includes('stok_kodu')) {
+        console.warn(`⚠️ Column case mismatch detected in ${sourceTableName}. Converting stoK_KODU to stok_kodu`);
+        // Fix the case issue in the data
+        chunk.forEach(record => {
+          if (record.stoK_KODU !== undefined) {
+            record.stok_kodu = record.stoK_KODU;
+            delete record.stoK_KODU;
+          }
+        });
+        // Update columns list
+        const index = columns.indexOf('stoK_KODU');
+        if (index !== -1) {
+          columns[index] = 'stok_kodu';
+        }
+      }
+    }
+    
+    // Get expected columns from database schema
+    const schemaResult = await client.query(`
+      SELECT column_name 
+      FROM information_schema.columns 
+      WHERE table_name = $1 
+      AND column_name NOT IN ('id', 'created_at')
+      ORDER BY ordinal_position
+    `, [sourceTableName]);
+    
+    const expectedColumns = schemaResult.rows.map(row => row.column_name);
+    const missingColumns = expectedColumns.filter(col => !columns.includes(col));
+    const extraColumns = columns.filter(col => !expectedColumns.includes(col));
+    
+    if (missingColumns.length > 0) {
+      console.warn(`⚠️ Missing columns in ${sourceTableName}:`, missingColumns);
+    }
+    
+    if (extraColumns.length > 0) {
+      console.warn(`⚠️ Extra columns in ${sourceTableName}:`, extraColumns);
+      // Remove extra columns to prevent insert errors
+      chunk.forEach(record => {
+        extraColumns.forEach(col => delete record[col]);
+      });
+      columns = columns.filter(col => !extraColumns.includes(col));
+    }
+    
+    // Create parameterized query with quoted column names
     const placeholders = chunk.map((_, i) => {
       const recordPlaceholders = columns.map((_, j) => `$${i * columns.length + j + 1}`).join(',');
       return `(${recordPlaceholders})`;
@@ -585,11 +828,74 @@ export class SyncService {
       VALUES ${placeholders}
     `;
 
-    // Flatten values for parameterized query
-    const values = chunk.flatMap(record => columns.map(col => record[col]));
+    // Flatten values for parameterized query with null handling
+    const values = chunk.flatMap(record => 
+      columns.map(col => {
+        const value = record[col];
+        // Handle undefined/null values properly
+        return value === undefined ? null : value;
+      })
+    );
 
     const result = await client.query(query, values);
     return { insertedRows: result.rowCount || 0 };
+  }
+
+  /**
+   * Recreate performance indexes for table after replacement
+   */
+  private async recreateTableIndexes(client: PoolClient, tableName: string): Promise<void> {
+    try {
+      console.log(`🔧 Recreating indexes for ${tableName}...`);
+      
+      switch (tableName) {
+        case 'raw_stoklar':
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_stoklar_kod ON raw_stoklar USING btree (sto_kod)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_stoklar_isim ON raw_stoklar USING btree (sto_isim)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_stoklar_kat1 ON raw_stoklar USING btree (sto_kat1_adi)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_stoklar_kat2 ON raw_stoklar USING btree (sto_kat2_adi)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_stoklar_kat3 ON raw_stoklar USING btree (sto_kat3_adi)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_stoklar_marka ON raw_stoklar USING btree (sto_marka)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_stoklar_marka_kat1 ON raw_stoklar USING btree (sto_marka, sto_kat1_adi)`);
+          await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS uk_stoklar_kod ON raw_stoklar USING btree (sto_kod)`);
+          break;
+          
+        case 'raw_cariler':
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_cariler_kod ON raw_cariler USING btree (cari_kod)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_cariler_unvan ON raw_cariler USING btree (cari_unvan)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_cariler_il ON raw_cariler USING btree (adr_il)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_cariler_temsilci ON raw_cariler USING btree (cari_temsilci_kodu)`);
+          await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS uk_cariler_kod ON raw_cariler USING btree (cari_kod)`);
+          break;
+          
+        case 'raw_envanter':
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_envanter_stok_kodu ON raw_envanter USING btree (stok_kodu)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_envanter_marka ON raw_envanter USING btree (marka)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_envanter_kat1 ON raw_envanter USING btree (kat1)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_envanter_kat2 ON raw_envanter USING btree (kat2)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_envanter_eldeki ON raw_envanter USING btree (eldeki_miktar)`);
+          break;
+          
+        case 'raw_satislar':
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_satislar_tarih ON raw_satislar USING btree (tarih)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_satislar_cari ON raw_satislar USING btree (cari_kod)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_satislar_stok ON raw_satislar USING btree (stok_kod)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_satislar_cari_tarih ON raw_satislar USING btree (cari_kod, tarih)`);
+          break;
+          
+        case 'raw_alislar':
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_alislar_tarih ON raw_alislar USING btree (tarih)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_alislar_cari ON raw_alislar USING btree (cari_kod)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_raw_alislar_stok ON raw_alislar USING btree (stok_kod)`);
+          await client.query(`CREATE INDEX IF NOT EXISTS idx_alislar_cari_tarih ON raw_alislar USING btree (cari_kod, tarih)`);
+          break;
+      }
+      
+      console.log(`✅ Indexes recreated successfully for ${tableName}`);
+    } catch (error) {
+      console.warn(`⚠️ Failed to recreate some indexes for ${tableName}:`, error);
+      // Don't throw - index recreation is not critical for data integrity
+    }
   }
 
   /**
@@ -675,27 +981,55 @@ export class SyncService {
   }
 
   /**
-   * Start automatic sync interval
+   * Start automatic sync interval with retry mechanism
    */
   startAutoSync(): void {
     if (this.syncInterval) {
       clearInterval(this.syncInterval);
     }
 
-    console.log(`⏰ Starting auto-sync every ${SYNC_CONFIG.SYNC_INTERVAL / 1000 / 60} minutes`);
+    console.log(`⏰ Starting auto-sync every ${SYNC_CONFIG.SYNC_INTERVAL / 1000 / 60 / 60} hours`);
+    console.log(`🔁 Retry configuration: ${SYNC_CONFIG.RETRY_ATTEMPTS} attempts, ${SYNC_CONFIG.RETRY_DELAY / 1000 / 60} minute delays`);
     
     this.syncInterval = setInterval(async () => {
-      try {
-        if (this.currentSync?.status !== SyncStatus.RUNNING) {
-          console.log('🔄 Starting scheduled sync...');
-          await this.startManualSync();
-        } else {
-          console.log('⏭️ Skipping scheduled sync - sync already in progress');
-        }
-      } catch (error) {
-        console.error('❌ Scheduled sync failed:', error);
-      }
+      await this.executeAutoSyncWithRetry();
     }, SYNC_CONFIG.SYNC_INTERVAL);
+  }
+
+  /**
+   * Execute auto sync with retry mechanism
+   */
+  private async executeAutoSyncWithRetry(retryAttempt: number = 0): Promise<void> {
+    try {
+      if (this.currentSync?.status === SyncStatus.RUNNING) {
+        console.log('⏭️ Skipping scheduled sync - sync already in progress');
+        return;
+      }
+
+      console.log(`🔄 Starting scheduled sync (attempt ${retryAttempt + 1}/${SYNC_CONFIG.RETRY_ATTEMPTS + 1})...`);
+      const result = await this.startManualSync();
+      
+      if (result.success) {
+        console.log(`✅ Scheduled sync completed successfully`);
+      } else {
+        throw new Error(`Sync failed: ${result.errors.join(', ')}`);
+      }
+
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(`❌ Scheduled sync failed (attempt ${retryAttempt + 1}):`, errorMessage);
+
+      // Retry if attempts remaining
+      if (retryAttempt < SYNC_CONFIG.RETRY_ATTEMPTS) {
+        console.log(`⏰ Retrying in ${SYNC_CONFIG.RETRY_DELAY / 1000 / 60} minutes...`);
+        
+        setTimeout(() => {
+          this.executeAutoSyncWithRetry(retryAttempt + 1);
+        }, SYNC_CONFIG.RETRY_DELAY);
+      } else {
+        console.error(`💥 Max retry attempts (${SYNC_CONFIG.RETRY_ATTEMPTS}) exceeded for scheduled sync`);
+      }
+    }
   }
 
   /**

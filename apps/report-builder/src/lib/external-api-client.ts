@@ -11,6 +11,8 @@
  */
 
 import axios, { AxiosInstance, AxiosError } from 'axios';
+import { retryManager } from './retry-manager';
+import { errorHandler, ErrorCategory } from './error-handling';
 
 // External API Configuration - EXACT specifications
 const EXTERNAL_API_CONFIG = {
@@ -152,6 +154,16 @@ export interface SatislarResponse {
 export interface AlislarResponse {
   status: 200;
   alislar: Array<any>; // Full 32 columns as per database
+}
+
+// Quarterly data migration interfaces
+export interface QuarterlyUrl {
+  year: number;
+  quarter: number;
+  beginDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  url: string;
+  tableName: 'satislar' | 'alislar';
 }
 
 /**
@@ -314,55 +326,42 @@ export class ExternalApiClient {
   }
 
   /**
-   * Execute request with retry logic and backoff
+   * Execute request with enhanced retry logic and error handling
    */
   private async executeWithRetry<T>(
     request: () => Promise<T>,
     operationName: string
   ): Promise<T> {
-    let lastError: ExternalApiError | null = null;
+    // Use the advanced retry manager for API calls
+    const result = await retryManager.retryApiCall(
+      request,
+      operationName,
+      EXTERNAL_API_CONFIG.TIMEOUT
+    );
 
-    for (let attempt = 1; attempt <= EXTERNAL_API_CONFIG.MAX_RETRIES; attempt++) {
-      try {
-        console.log(`🔄 ${operationName} - Attempt ${attempt}/${EXTERNAL_API_CONFIG.MAX_RETRIES}`);
-        
-        const result = await request();
-        
-        if (attempt > 1) {
-          console.log(`✅ ${operationName} - Succeeded on attempt ${attempt}`);
-        }
-        
-        return result;
+    if (!result.success) {
+      // Handle the error with error handler
+      const enhancedError = errorHandler.createEnhancedError(
+        result.error!,
+        {
+          operation: 'external_api_call',
+          component: 'external_api_client',
+          apiEndpoint: operationName,
+          environment: process.env.NODE_ENV || 'development'
+        },
+        ErrorCategory.EXTERNAL_API
+      );
 
-      } catch (error) {
-        lastError = error instanceof ExternalApiError ? error : 
-          new ExternalApiError(ApiErrorType.API_ERROR, String(error));
-
-        console.error(`❌ ${operationName} - Attempt ${attempt} failed: ${lastError.message}`);
-
-        // Don't retry non-retryable errors
-        if (!lastError.retryable) {
-          console.error(`🚫 ${operationName} - Non-retryable error, giving up`);
-          break;
-        }
-
-        // Don't wait after the last attempt
-        if (attempt < EXTERNAL_API_CONFIG.MAX_RETRIES) {
-          const delay = Math.min(1000 * Math.pow(2, attempt), 30000); // Exponential backoff, max 30s
-          console.log(`⏳ ${operationName} - Waiting ${delay}ms before retry...`);
-          await new Promise(resolve => setTimeout(resolve, delay));
-        }
+      // If circuit breaker is tripped, implement backoff
+      if (result.circuitBreakerTripped) {
+        this.retryBackoffUntil = Date.now() + EXTERNAL_API_CONFIG.BACKOFF_DELAY;
+        console.error(`🚨 Circuit breaker tripped for ${operationName}, entering 1-hour backoff period`);
       }
+
+      throw enhancedError;
     }
 
-    // All retries failed - implement 1-hour backoff
-    console.error(`💥 ${operationName} - All retries failed, entering 1-hour backoff period`);
-    this.retryBackoffUntil = Date.now() + EXTERNAL_API_CONFIG.BACKOFF_DELAY;
-    
-    throw lastError || new ExternalApiError(
-      ApiErrorType.API_ERROR,
-      `${operationName} failed after ${EXTERNAL_API_CONFIG.MAX_RETRIES} attempts`
-    );
+    return result.result!;
   }
 
   /**
@@ -443,51 +442,204 @@ export class ExternalApiClient {
   }
 
   /**
-   * Get Satislar (Sales) with date filter
-   * Date-based replace strategy (last 3 months)
+   * Get Satislar (Sales) with date range filter
+   * Updated for quarterly data migration system
+   * Enhanced with parameter validation and better error handling
    */
-  async getSatislar(beginDate: string): Promise<SatislarResponse> {
-    return this.executeWithRetry(async () => {
-      const response = await this.client.get(ENDPOINTS.SATISLAR, {
-        params: { beginDate }
-      });
-      return this.validateResponse<SatislarResponse>(
-        response.data, 
-        ['satislar'], 
-        'Get Satislar'
+  async getSatislar(beginDate: string, endDate?: string): Promise<SatislarResponse> {
+    // Validate date format before making API call (YYYY-MM-DD)
+    if (!beginDate || !beginDate.match(/^\d{4}-\d{2}-\d{2}$/)) {
+      throw new ExternalApiError(
+        ApiErrorType.DATA_FORMAT_ERROR,
+        `Invalid beginDate format for getSatislar: ${beginDate}. Expected YYYY-MM-DD`,
+        400,
+        false
       );
-    }, `Get Satislar (from ${beginDate})`);
+    }
+
+    // Validate endDate if provided
+    if (endDate && !endDate.match(/^\d{4}-\d{2}-\d{2}$/)) {
+      throw new ExternalApiError(
+        ApiErrorType.DATA_FORMAT_ERROR,
+        `Invalid endDate format for getSatislar: ${endDate}. Expected YYYY-MM-DD`,
+        400,
+        false
+      );
+    }
+    
+    return this.executeWithRetry(async () => {
+      try {
+        const dateRange = endDate ? `${beginDate} to ${endDate}` : `from ${beginDate}`;
+        console.log(`📡 Requesting Satislar data ${dateRange}...`);
+        
+        const params: any = { beginDate };
+        if (endDate) {
+          params.endDate = endDate;
+        }
+        
+        const response = await this.client.get(ENDPOINTS.SATISLAR, {
+          params,
+          timeout: EXTERNAL_API_CONFIG.TIMEOUT,
+          validateStatus: (status) => status < 500 // Allow 4xx errors to be handled
+        });
+        
+        // Handle 400 errors specifically
+        if (response.status === 400) {
+          console.warn(`⚠️ 400 error for Satislar with date range ${dateRange}:`, response.data);
+          throw new ExternalApiError(
+            ApiErrorType.DATA_FORMAT_ERROR,
+            `Invalid date parameter for Satislar API: ${dateRange}. Response: ${JSON.stringify(response.data)}`,
+            400,
+            false
+          );
+        }
+        
+        const result = this.validateResponse<SatislarResponse>(
+          response.data, 
+          ['satislar'], 
+          'Get Satislar'
+        );
+        
+        // Log empty data responses for tracking
+        if (result.satislar && result.satislar.length === 0) {
+          this.logEmptyDataResponse(
+            `${ENDPOINTS.SATISLAR}?${new URLSearchParams(params).toString()}`,
+            'satislar',
+            0
+          );
+        }
+        
+        return result;
+      } catch (error) {
+        if (error instanceof ExternalApiError) {
+          throw error;
+        }
+        
+        console.error(`❌ getSatislar failed for date range ${beginDate}${endDate ? ` to ${endDate}` : ''}:`, error);
+        throw new ExternalApiError(
+          ApiErrorType.API_ERROR,
+          `getSatislar failed: ${error instanceof Error ? error.message : String(error)}`,
+          500,
+          true
+        );
+      }
+    }, `Get Satislar (${beginDate}${endDate ? ` to ${endDate}` : ''})`);
   }
 
   /**
-   * Get Alislar (Purchases) with date filter
-   * Date-based replace strategy (last 3 months)
+   * Get Alislar (Purchases) with date range filter
+   * Updated for quarterly data migration system
+   * Enhanced with parameter validation and better error handling
    */
-  async getAlislar(beginDate: string): Promise<AlislarResponse> {
-    return this.executeWithRetry(async () => {
-      const response = await this.client.get(ENDPOINTS.ALISLAR, {
-        params: { beginDate }
-      });
-      return this.validateResponse<AlislarResponse>(
-        response.data, 
-        ['alislar'], 
-        'Get Alislar'
+  async getAlislar(beginDate: string, endDate?: string): Promise<AlislarResponse> {
+    // Validate date format before making API call (YYYY-MM-DD)
+    if (!beginDate || !beginDate.match(/^\d{4}-\d{2}-\d{2}$/)) {
+      throw new ExternalApiError(
+        ApiErrorType.DATA_FORMAT_ERROR,
+        `Invalid beginDate format for getAlislar: ${beginDate}. Expected YYYY-MM-DD`,
+        400,
+        false
       );
-    }, `Get Alislar (from ${beginDate})`);
+    }
+
+    // Validate endDate if provided
+    if (endDate && !endDate.match(/^\d{4}-\d{2}-\d{2}$/)) {
+      throw new ExternalApiError(
+        ApiErrorType.DATA_FORMAT_ERROR,
+        `Invalid endDate format for getAlislar: ${endDate}. Expected YYYY-MM-DD`,
+        400,
+        false
+      );
+    }
+    
+    return this.executeWithRetry(async () => {
+      try {
+        const dateRange = endDate ? `${beginDate} to ${endDate}` : `from ${beginDate}`;
+        console.log(`📡 Requesting Alislar data ${dateRange}...`);
+        
+        const params: any = { beginDate };
+        if (endDate) {
+          params.endDate = endDate;
+        }
+        
+        const response = await this.client.get(ENDPOINTS.ALISLAR, {
+          params,
+          timeout: EXTERNAL_API_CONFIG.TIMEOUT,
+          validateStatus: (status) => status < 500 // Allow 4xx errors to be handled
+        });
+        
+        // Handle 400 errors specifically
+        if (response.status === 400) {
+          console.warn(`⚠️ 400 error for Alislar with date range ${dateRange}:`, response.data);
+          throw new ExternalApiError(
+            ApiErrorType.DATA_FORMAT_ERROR,
+            `Invalid date parameter for Alislar API: ${dateRange}. Response: ${JSON.stringify(response.data)}`,
+            400,
+            false
+          );
+        }
+        
+        const result = this.validateResponse<AlislarResponse>(
+          response.data, 
+          ['alislar'], 
+          'Get Alislar'
+        );
+        
+        // Log empty data responses for tracking
+        if (result.alislar && result.alislar.length === 0) {
+          this.logEmptyDataResponse(
+            `${ENDPOINTS.ALISLAR}?${new URLSearchParams(params).toString()}`,
+            'alislar',
+            0
+          );
+        }
+        
+        return result;
+      } catch (error) {
+        if (error instanceof ExternalApiError) {
+          throw error;
+        }
+        
+        console.error(`❌ getAlislar failed for date range ${beginDate}${endDate ? ` to ${endDate}` : ''}:`, error);
+        throw new ExternalApiError(
+          ApiErrorType.API_ERROR,
+          `getAlislar failed: ${error instanceof Error ? error.message : String(error)}`,
+          500,
+          true
+        );
+      }
+    }, `Get Alislar (${beginDate}${endDate ? ` to ${endDate}` : ''})`);
   }
 
   /**
    * Calculate beginDate for last 3 months (Turkish format: DD.MM.YYYY)
+   * Enhanced with validation and proper date handling
    */
   getBeginDateLast3Months(): string {
     const now = new Date();
     const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
     
+    // Ensure date is not too far back (minimum 2020-01-01)
+    const minDate = new Date('2020-01-01');
+    if (threeMonthsAgo < minDate) {
+      threeMonthsAgo.setTime(minDate.getTime());
+    }
+    
+    // Handle month overflow/underflow properly
+    if (threeMonthsAgo.getDate() !== now.getDate()) {
+      // If day doesn't exist in target month (e.g., Jan 31 -> Oct 31), adjust to last day of month
+      threeMonthsAgo.setDate(0); // Go to last day of previous month
+      threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() + 1); // Then move to last day of target month
+    }
+    
     const day = threeMonthsAgo.getDate().toString().padStart(2, '0');
     const month = (threeMonthsAgo.getMonth() + 1).toString().padStart(2, '0');
     const year = threeMonthsAgo.getFullYear();
     
-    return `${day}.${month}.${year}`;
+    const formattedDate = `${day}.${month}.${year}`;
+    console.log(`📅 Generated begin date for last 3 months: ${formattedDate} (from ${now.toISOString().split('T')[0]})`);
+    
+    return formattedDate;
   }
 
   /**
@@ -522,6 +674,134 @@ export class ExternalApiClient {
   resetBackoff(): void {
     console.warn('🔓 Manual backoff reset - use with extreme caution!');
     this.retryBackoffUntil = 0;
+  }
+
+  /**
+   * Generate 144 quarterly URLs for comprehensive data migration (2007-2025)
+   * Supports both satislar and alislar tables
+   */
+  generateQuarterlyUrls(startYear: number, endYear: number): QuarterlyUrl[] {
+    const quarterlyUrls: QuarterlyUrl[] = [];
+    const currentDate = new Date();
+    const currentYear = currentDate.getFullYear();
+    const currentMonth = currentDate.getMonth() + 1; // 1-based month
+    const currentQuarter = Math.ceil(currentMonth / 3);
+
+    for (let year = startYear; year <= endYear; year++) {
+      for (let quarter = 1; quarter <= 4; quarter++) {
+        // Skip future quarters
+        if (year === currentYear && quarter > currentQuarter) {
+          continue;
+        }
+        
+        // Skip quarters after current year
+        if (year > currentYear) {
+          continue;
+        }
+
+        const quarterDates = this.getQuarterDates(year, quarter);
+        
+        // Generate URLs for both satislar and alislar
+        ['satislar', 'alislar'].forEach(tableName => {
+          const endpoint = tableName === 'satislar' ? ENDPOINTS.SATISLAR : ENDPOINTS.ALISLAR;
+          const url = `${endpoint}?beginDate=${quarterDates.beginDate}&endDate=${quarterDates.endDate}`;
+          
+          quarterlyUrls.push({
+            year,
+            quarter,
+            beginDate: quarterDates.beginDate,
+            endDate: quarterDates.endDate,
+            url,
+            tableName: tableName as 'satislar' | 'alislar'
+          });
+        });
+      }
+    }
+
+    console.log(`📅 Generated ${quarterlyUrls.length} quarterly URLs (${startYear}-${endYear})`);
+    return quarterlyUrls;
+  }
+
+  /**
+   * Get current quarter URLs with dynamic end date
+   * Handles 10th month auto-generation of Q4
+   */
+  getCurrentQuarterUrls(): { beginDate: string; endDate: string } {
+    const currentDate = new Date();
+    const currentYear = currentDate.getFullYear();
+    const currentMonth = currentDate.getMonth() + 1; // 1-based month
+    
+    let quarter: number;
+    
+    // Special logic: 10th month auto-generates Q4
+    if (currentMonth >= 10) {
+      quarter = 4;
+    } else {
+      quarter = Math.ceil(currentMonth / 3);
+    }
+    
+    const quarterDates = this.getQuarterDates(currentYear, quarter);
+    
+    console.log(`📅 Current quarter URLs: Q${quarter} ${currentYear} (${quarterDates.beginDate} to ${quarterDates.endDate})`);
+    
+    return quarterDates;
+  }
+
+  /**
+   * Get start and end dates for a specific quarter
+   * Returns dates in YYYY-MM-DD format
+   */
+  private getQuarterDates(year: number, quarter: number): { beginDate: string; endDate: string } {
+    let startMonth: number;
+    let endMonth: number;
+    
+    switch (quarter) {
+      case 1:
+        startMonth = 1; // January
+        endMonth = 3;   // March
+        break;
+      case 2:
+        startMonth = 4; // April
+        endMonth = 6;   // June
+        break;
+      case 3:
+        startMonth = 7; // July
+        endMonth = 9;   // September
+        break;
+      case 4:
+        startMonth = 10; // October
+        endMonth = 12;   // December
+        break;
+      default:
+        throw new Error(`Invalid quarter: ${quarter}. Must be 1-4.`);
+    }
+    
+    // Start date: first day of start month
+    const beginDate = `${year}-${startMonth.toString().padStart(2, '0')}-01`;
+    
+    // End date: last day of end month
+    const lastDayOfMonth = new Date(year, endMonth, 0).getDate();
+    const endDate = `${year}-${endMonth.toString().padStart(2, '0')}-${lastDayOfMonth.toString().padStart(2, '0')}`;
+    
+    return { beginDate, endDate };
+  }
+
+  /**
+   * Log empty API responses for tracking and monitoring
+   */
+  logEmptyDataResponse(url: string, tableName: string, recordCount: number): void {
+    const logEntry = {
+      timestamp: new Date().toISOString(),
+      url,
+      tableName,
+      recordCount,
+      message: 'Empty data response detected'
+    };
+    
+    console.warn(`⚠️ Empty Data Response: ${tableName} - ${url} (${recordCount} records)`);
+    
+    // Log to console for now, could be extended to write to file or database
+    console.log('📊 Empty Data Log:', JSON.stringify(logEntry, null, 2));
   }
 }
 

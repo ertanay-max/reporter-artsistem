@@ -6,18 +6,9 @@ const nextConfig: NextConfig = {
     removeConsole: process.env.NODE_ENV === "production",
   },
   
-  // Configure webpack for better RSC compatibility
-  webpack: (config, { isServer }) => {
-    if (!isServer) {
-      // Prevent client-side bundling issues with devtools
-      config.resolve.fallback = {
-        ...config.resolve.fallback,
-        fs: false,
-        net: false,
-        tls: false,
-      };
-    }
-    return config;
+  // Turbopack configuration (replaces webpack when using --turbopack)
+  turbopack: {
+    // Turbopack specific configuration if needed
   },
 };
 

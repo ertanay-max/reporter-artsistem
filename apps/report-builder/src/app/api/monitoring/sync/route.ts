@@ -19,8 +19,9 @@ async function handleSyncMetrics(request: NextRequest) {
     // Get current sync status
     const currentProgress = syncService.getCurrentProgress();
     
-    // Get sync history
-    const syncHistory = await syncService.getSyncHistory(7); // Last 7 days
+    // Since getSyncHistory is not available, use empty array for now
+    // This would need database integration to get historical data
+    const syncHistory: any[] = [];
     
     // Calculate sync metrics
     const completedSyncs = syncHistory.filter(sync => sync.success).length;

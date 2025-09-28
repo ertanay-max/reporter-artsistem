@@ -227,27 +227,6 @@ class PerformanceMonitor {
     }
   }
 
-  /**
-   * Monitor WebSocket fallback effectiveness
-   */
-  trackWebSocketFallback(
-    connectionAttempts: number,
-    fallbackToPolling: boolean,
-    pollingInterval: number,
-    dataFreshness: number
-  ): void {
-    this.recordMetric({
-      name: 'websocket_fallback',
-      value: dataFreshness,
-      timestamp: new Date(),
-      metadata: {
-        connectionAttempts,
-        fallbackToPolling,
-        pollingInterval,
-        effectiveness: fallbackToPolling ? dataFreshness / pollingInterval : 1,
-      },
-    });
-  }
 
   /**
    * Get current performance summary
@@ -258,7 +237,12 @@ class PerformanceMonitor {
     errorRate: number;
     totalInteractions: number;
     memoryUsage: number;
-    alerts: typeof this.alerts;
+    alerts: Array<{
+      type: string;
+      message: string;
+      timestamp: Date;
+      severity: 'low' | 'medium' | 'high' | 'critical';
+    }>;
   } {
     const now = new Date();
     const windowStart = new Date(now.getTime() - timeWindow);

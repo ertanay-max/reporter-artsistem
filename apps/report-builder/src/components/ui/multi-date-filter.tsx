@@ -220,7 +220,7 @@ export function MultiDateFilter({
             variant="outline"
             role="combobox"
             aria-expanded={isOpen}
-            className="w-96 justify-between text-left font-normal"
+            className="w-full justify-between text-left font-normal"
             disabled={disabled}
           >
             <span className="truncate">
@@ -230,7 +230,7 @@ export function MultiDateFilter({
           </Button>
         </PopoverTrigger>
         
-        <PopoverContent className="w-96 p-3" align="start">
+        <PopoverContent className="w-full p-3" align="start">
           <Tabs value={activeTab} onValueChange={(tab) => {
             setActiveTab(tab)
             if (tab === "range") setActiveMode("range")

@@ -415,7 +415,7 @@ export interface DateRange {
  * Creates a date range object
  */
 export function createDateRange(from: Date | null, to: Date | null): DateRange {
-  return { from, to };
+  return { from: from || undefined, to: to || undefined };
 }
 
 /**

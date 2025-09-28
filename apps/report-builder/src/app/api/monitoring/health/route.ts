@@ -109,14 +109,18 @@ async function handleHealthCheck(request: NextRequest) {
     let externalApiError = null;
     
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      
       const externalResponse = await fetch('http://10.12.15.4:8098/api/health', {
         method: 'GET',
-        timeout: 5000,
+        signal: controller.signal,
         headers: {
           'Authorization': `Basic ${Buffer.from('apiuser_local:x6TZluUgNl3zlMyt').toString('base64')}`,
         }
       });
       
+      clearTimeout(timeoutId);
       externalApiHealth = externalResponse.ok ? 'healthy' : 'degraded';
     } catch (error: any) {
       externalApiHealth = error.message.includes('rate') ? 'rate_limited' : 'unhealthy';

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { MainLayout } from '@/components/navigation';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -8,8 +9,9 @@ import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
-import { Save, RefreshCw, Eye, EyeOff, Database, Settings2, TrendingUp, ShoppingCart, Package, Users, BarChart3, Trash2, Activity } from 'lucide-react';
+import { Save, RefreshCw, Eye, EyeOff, Database, Settings2, TrendingUp, ShoppingCart, Package, Users, BarChart3, Trash2, Activity, Shield } from 'lucide-react';
 import Link from 'next/link';
+import SyncServicesTab from '@/components/ayarlar/SyncServicesTab';
 
 // Column configuration for each table
 interface ColumnConfig {
@@ -173,10 +175,20 @@ const defaultTableConfig: TableConfig = {
 };
 
 export default function AyarlarPage() {
+  const searchParams = useSearchParams();
   const [tableConfigs, setTableConfigs] = useState<TableConfig>(defaultTableConfig);
   const [activeTab, setActiveTab] = useState('satislar');
   const [hasChanges, setHasChanges] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [activeSection, setActiveSection] = useState<'database' | 'sync'>('database');
+  
+  // Check URL parameter for section
+  useEffect(() => {
+    const section = searchParams.get('section');
+    if (section === 'sync') {
+      setActiveSection('sync');
+    }
+  }, [searchParams]);
 
   // Load settings from localStorage
   useEffect(() => {
@@ -284,59 +296,66 @@ export default function AyarlarPage() {
           <div className="flex items-center gap-4">
             <h2 className="text-sm font-semibold text-muted-foreground">Ayarlar Menüsü:</h2>
             <div className="flex gap-2">
-              <Button variant="default" size="sm" asChild>
-                <Link href="/ayarlar">
-                  <Database className="h-4 w-4 mr-2" />
-                  Veritabanı
-                </Link>
+              <Button 
+                variant={activeSection === 'database' ? "default" : "outline"} 
+                size="sm" 
+                onClick={() => setActiveSection('database')}
+              >
+                <Database className="h-4 w-4 mr-2" />
+                Veritabanı
               </Button>
-              <Button variant="outline" size="sm" asChild>
-                <Link href="/ayarlar/sync-servisleri">
-                  <Activity className="h-4 w-4 mr-2" />
-                  Sync Servisleri
-                </Link>
+              <Button 
+                variant={activeSection === 'sync' ? "default" : "outline"} 
+                size="sm" 
+                onClick={() => setActiveSection('sync')}
+              >
+                <Shield className="h-4 w-4 mr-2" />
+                Sync Servisleri
               </Button>
             </div>
           </div>
         </Card>
 
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Database className="h-6 w-6" />
-              Veritabanı Ayarları
-            </h1>
-            <p className="text-muted-foreground">Raporda görünecek alanları yönetin ve kolon başlıklarını düzenleyin</p>
-          </div>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              onClick={clearCache}
-              className="h-8 text-xs"
-              title="Önbelleği temizle ve yeniden yükle"
-            >
-              <Trash2 className="h-3 w-3 mr-1" />
-              Önbellek
-            </Button>
-            <Button
-              variant="outline"
-              onClick={resetSettings}
-              className="h-8 text-xs"
-            >
-              <RefreshCw className="h-3 w-3 mr-1" />
-              Sıfırla
-            </Button>
-            <Button
-              onClick={saveSettings}
-              disabled={!hasChanges}
-              className="h-8 text-xs"
-            >
-              <Save className="h-3 w-3 mr-1" />
-              Kaydet
-              {hasChanges && <Badge variant="destructive" className="ml-2 h-4 px-1">!</Badge>}
-            </Button>
-          </div>
-        </div>
+        {/* Conditional Content Based on Active Section */}
+        {activeSection === 'database' ? (
+          <>
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="text-2xl font-bold flex items-center gap-2">
+                  <Database className="h-6 w-6" />
+                  Veritabanı Ayarları
+                </h1>
+                <p className="text-muted-foreground">Raporda görünecek alanları yönetin ve kolon başlıklarını düzenleyin</p>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  onClick={clearCache}
+                  className="h-8 text-xs"
+                  title="Önbelleği temizle ve yeniden yükle"
+                >
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  Önbellek
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={resetSettings}
+                  className="h-8 text-xs"
+                >
+                  <RefreshCw className="h-3 w-3 mr-1" />
+                  Sıfırla
+                </Button>
+                <Button
+                  onClick={saveSettings}
+                  disabled={!hasChanges}
+                  className="h-8 text-xs"
+                >
+                  <Save className="h-3 w-3 mr-1" />
+                  Kaydet
+                  {hasChanges && <Badge variant="destructive" className="ml-2 h-4 px-1">!</Badge>}
+                </Button>
+              </div>
+            </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
           {/* Left Side - Table Selection */}
@@ -460,26 +479,43 @@ export default function AyarlarPage() {
           </Card>
         </div>
 
-        {/* Info Card */}
-        <Card className="p-4 border-primary/20 bg-primary/5">
-          <div className="flex items-start gap-3">
-            <div className="bg-primary text-primary-foreground rounded-full p-1">
-              <Database className="h-4 w-4" />
+            {/* Info Card */}
+            <Card className="p-4 border-primary/20 bg-primary/5">
+              <div className="flex items-start gap-3">
+                <div className="bg-primary text-primary-foreground rounded-full p-1">
+                  <Database className="h-4 w-4" />
+                </div>
+                <div className="flex-1">
+                  <h4 className="text-sm font-semibold mb-1">Veritabanı Görünüm Yönetimi</h4>
+                  <p className="text-xs text-muted-foreground mb-2">
+                    Bu ayarlar, veri tablolarında hangi kolonların görüntüleneceğini ve başlık metinlerini kontrol eder.
+                  </p>
+                  <ul className="text-xs text-muted-foreground space-y-1">
+                    <li>• Görünürlük ayarları tarayıcınızda saklanır</li>
+                    <li>• Türkçe başlık düzenlemeleri anında uygulanır</li>
+                    <li>• Sayısal kolonlarda otomatik filtreler kullanılmaz</li>
+                    <li>• Değişikliklerinizi kaydetmeyi unutmayın</li>
+                  </ul>
+                </div>
+              </div>
+            </Card>
+          </>
+        ) : (
+          <>
+            {/* Sync Services Section */}
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <h1 className="text-2xl font-bold flex items-center gap-2">
+                  <Shield className="h-6 w-6" />
+                  Sync Servisleri
+                </h1>
+                <p className="text-muted-foreground">90-günlük kural ile güvenli veri senkronizasyonu</p>
+              </div>
             </div>
-            <div className="flex-1">
-              <h4 className="text-sm font-semibold mb-1">Veritabanı Görünüm Yönetimi</h4>
-              <p className="text-xs text-muted-foreground mb-2">
-                Bu ayarlar, veri tablolarında hangi kolonların görüntüleneceğini ve başlık metinlerini kontrol eder.
-              </p>
-              <ul className="text-xs text-muted-foreground space-y-1">
-                <li>• Görünürlük ayarları tarayıcınızda saklanır</li>
-                <li>• Türkçe başlık düzenlemeleri anında uygulanır</li>
-                <li>• Sayısal kolonlarda otomatik filtreler kullanılmaz</li>
-                <li>• Değişikliklerinizi kaydetmeyi unutmayın</li>
-              </ul>
-            </div>
-          </div>
-        </Card>
+            
+            <SyncServicesTab />
+          </>
+        )}
       </div>
     </MainLayout>
   );

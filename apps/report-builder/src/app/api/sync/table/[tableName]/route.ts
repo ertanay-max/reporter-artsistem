@@ -10,6 +10,7 @@ import { syncService, SyncOperationType, TableSyncResult } from '@/lib/sync-serv
 import { externalApiClient } from '@/lib/external-api-client';
 import { Pool, PoolClient } from 'pg';
 import { getPool } from '@/lib/database';
+import { validateSyncOperation, performSafetyCheck, logValidationResult } from '@/lib/sync-validation';
 
 // Table configuration mapping
 const TABLE_CONFIG = {
@@ -63,6 +64,23 @@ interface SyncTableResponse {
   endTime: string;
   error?: string;
   warnings?: string[];
+  validationInfo?: {
+    rule: '90-day-rule';
+    validated: boolean;
+    action: 'allow' | 'deny' | 'adjust' | 'warn';
+    warnings: string[];
+    safetyChecks: {
+      safe: boolean;
+      warnings: string[];
+      recommendations: string[];
+    };
+    boundaryInfo: {
+      rule: '90-day-rule';
+      timestamp: string;
+      permanentCutoff: string;
+      syncWindow: { startDate: string; endDate: string };
+    };
+  };
 }
 
 /**
@@ -71,7 +89,7 @@ interface SyncTableResponse {
  */
 export async function POST(
   request: NextRequest,
-  { params }: { params: { tableName: string } }
+  { params }: { params: Promise<{ tableName: string }> }
 ) {
   const startTime = new Date();
   
@@ -103,18 +121,81 @@ export async function POST(
       console.warn('⚠️ Invalid JSON in request body, using defaults');
     }
 
-    // Validate date-based requirements
+    // Perform 90-day rule validation and safety checks
+    const syncRequest = {
+      tableName,
+      operation: config.operationType === SyncOperationType.FULL_REPLACE ? 'full_replace' as const : 'date_based_replace' as const,
+      beginDate: requestData.beginDate,
+      userRequested: !!requestData.beginDate
+    };
+    
+    const validation = validateSyncOperation(syncRequest);
+    const safetyCheck = performSafetyCheck(syncRequest);
+    
+    // Log validation results
+    logValidationResult(syncRequest, validation);
+    
+    // Handle validation results
+    if (!validation.valid && validation.action === 'deny') {
+      return NextResponse.json({
+        success: false,
+        error: 'SYNC_VALIDATION_FAILED',
+        message: validation.reason,
+        validationDetails: {
+          rule: '90-day-rule',
+          action: validation.action,
+          warnings: validation.warnings,
+          blockers: safetyCheck.blockers,
+          recommendations: safetyCheck.recommendations
+        },
+        metadata: validation.metadata
+      }, { status: 400 });
+    }
+    
+    // Apply adjustments if recommended
+    if (validation.action === 'adjust' && validation.adjustedValue) {
+      if (validation.adjustedValue.beginDate) {
+        requestData.beginDate = validation.adjustedValue.beginDate;
+        console.log(`📅 Applied 90-day rule adjustment for ${tableName}: ${requestData.beginDate}`);
+      }
+      if (validation.adjustedValue.operation) {
+        console.log(`🔄 Operation adjusted from ${config.operationType} to ${validation.adjustedValue.operation}`);
+      }
+    }
+    
+    // Validate date-based requirements (legacy compatibility)
     if (config.operationType === SyncOperationType.DATE_BASED_REPLACE && !requestData.beginDate) {
-      // Use default: last 3 months
-      requestData.beginDate = externalApiClient.getBeginDateLast3Months();
+      // Use 90-day window for permanent tables (satislar, alislar)
+      requestData.beginDate = externalApiClient.getOptimalBeginDate(tableName);
+      console.log(`📅 Auto-generated 90-day begin date for ${tableName}: ${requestData.beginDate}`);
     }
 
     console.log(`🚀 Starting individual table sync: ${config.tableName}`);
     console.log(`📋 Operation type: ${config.operationType}`);
     if (requestData.beginDate) {
       console.log(`📅 Begin date: ${requestData.beginDate}`);
+      
+      // Log 90-day rule information for permanent tables
+      if (['satislar', 'alislar'].includes(tableName)) {
+        const { getPermanentDataCutoff } = await import('@/lib/sync-boundaries');
+        const cutoff = getPermanentDataCutoff();
+        console.log(`🗓️ 90-day rule active - Permanent data cutoff: ${cutoff}`);
+      }
     }
 
+    // Log safety check results
+    if (!safetyCheck.safe) {
+      console.warn('⚠️ Sync safety check failed:', {
+        tableName,
+        blockers: safetyCheck.blockers,
+        warnings: safetyCheck.warnings
+      });
+    }
+    
+    if (safetyCheck.warnings.length > 0) {
+      console.warn('⚠️ Sync safety warnings:', safetyCheck.warnings);
+    }
+    
     // Check if main sync is running
     const currentProgress = syncService.getCurrentProgress();
     if (currentProgress?.status === 'RUNNING') {
@@ -123,7 +204,11 @@ export async function POST(
           success: false, 
           error: 'Cannot sync individual table while full sync is in progress',
           mainSyncStatus: currentProgress.status,
-          mainSyncStage: currentProgress.stage
+          mainSyncStage: currentProgress.stage,
+          safetyInfo: {
+            warnings: safetyCheck.warnings,
+            recommendations: safetyCheck.recommendations
+          }
         },
         { status: 409 }
       );
@@ -141,7 +226,19 @@ export async function POST(
       recordsInserted: result.recordsInserted,
       duration: endTime.getTime() - startTime.getTime(),
       startTime: startTime.toISOString(),
-      endTime: endTime.toISOString()
+      endTime: endTime.toISOString(),
+      validationInfo: {
+        rule: '90-day-rule',
+        validated: true,
+        action: validation.action,
+        warnings: validation.warnings,
+        safetyChecks: {
+          safe: safetyCheck.safe,
+          warnings: safetyCheck.warnings,
+          recommendations: safetyCheck.recommendations
+        },
+        boundaryInfo: validation.metadata
+      }
     };
 
     if (!result.success && result.error) {
@@ -180,10 +277,11 @@ export async function POST(
  */
 export async function GET(
   request: NextRequest,
-  { params }: { params: { tableName: string } }
+  { params }: { params: Promise<{ tableName: string }> }
 ) {
   try {
-    const tableName = params.tableName.toLowerCase() as TableName;
+    const { tableName: rawTableName } = await params;
+    const tableName = rawTableName.toLowerCase() as TableName;
     
     // Validate table name
     if (!TABLE_CONFIG[tableName]) {
@@ -303,10 +401,18 @@ async function syncSingleTable(
     // Create temporary table
     tempTableName = `temp_${config.tableName}_${Date.now()}`;
     await client.query(`CREATE TABLE ${tempTableName} (LIKE ${config.tableName} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)`);
+    
+    // Ensure created_at column has proper default for tracking sync time
+    try {
+      await client.query(`ALTER TABLE ${tempTableName} ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP`);
+    } catch (error) {
+      // Column might not exist, ignore
+    }
+    
     console.log(`📋 Created temporary table: ${tempTableName}`);
 
-    // Process data in chunks
-    const chunkSize = requestData.chunkSize || 5000;
+    // Process data in chunks (reduced for PostgreSQL parameter limit)
+    const chunkSize = requestData.chunkSize || 100;
     const totalRecords = data.length;
     let insertedRecords = 0;
 
@@ -331,9 +437,24 @@ async function syncSingleTable(
       await client.query(`DROP TABLE IF EXISTS ${config.tableName}`);
       await client.query(`ALTER TABLE ${tempTableName} RENAME TO ${config.tableName.replace('temp_', '').split('_').slice(-2).join('_')}`);
     } else {
-      // Date-based replace: delete old data and insert new
+      // Date-based replace: delete data within 90-day window and insert new
       const beginDate = parseBeginDate(requestData.beginDate!);
-      await client.query(`DELETE FROM ${config.tableName} WHERE tarih >= $1`, [beginDate]);
+      
+      // For permanent tables, only delete data from the 90-day window to preserve permanent data
+      if (['satislar', 'alislar'].includes(config.tableName.replace('raw_', ''))) {
+        const { getPermanentDataCutoff } = await import('@/lib/sync-boundaries');
+        const permanentCutoff = getPermanentDataCutoff();
+        
+        console.log(`🛡️ 90-day rule: Deleting only data from ${permanentCutoff} onwards for ${config.tableName}`);
+        console.log(`🗓️ Request begin date: ${beginDate}, Permanent cutoff: ${permanentCutoff}`);
+        
+        // Only delete data from the permanent cutoff date onwards (protects permanent data)
+        await client.query(`DELETE FROM ${config.tableName} WHERE tarih >= $1`, [permanentCutoff]);
+      } else {
+        // Regular date-based replace for other tables
+        await client.query(`DELETE FROM ${config.tableName} WHERE tarih >= $1`, [beginDate]);
+      }
+      
       await client.query(`INSERT INTO ${config.tableName} SELECT * FROM ${tempTableName}`);
       await client.query(`DROP TABLE ${tempTableName}`);
     }
@@ -381,6 +502,25 @@ async function syncSingleTable(
 /**
  * Insert data chunk into table
  */
+/**
+ * Column mapping for different table types
+ * Maps API response column names to database column names
+ */
+function mapTableColumns(tableName: string, columns: string[]): string[] {
+  // Regular tables (stoklar, cariler, envanter) need lowercase mapping
+  if (tableName.includes('raw_stoklar') || tableName.includes('raw_cariler') || tableName.includes('raw_envanter')) {
+    return columns.map(col => col.toLowerCase());
+  }
+  
+  // Permanent tables (satislar, alislar) keep mixed case as received from API
+  if (tableName.includes('raw_satislar') || tableName.includes('raw_alislar')) {
+    return columns; // Keep original API column names
+  }
+  
+  // Default: keep as-is
+  return columns;
+}
+
 async function insertChunk(
   client: PoolClient, 
   tableName: string, 
@@ -389,33 +529,66 @@ async function insertChunk(
   if (chunk.length === 0) return { insertedRows: 0 };
 
   const firstRecord = chunk[0];
-  const columns = Object.keys(firstRecord);
+  const apiColumns = Object.keys(firstRecord);
   
-  // Create parameterized query
-  const placeholders = chunk.map((_, i) => {
-    const recordPlaceholders = columns.map((_, j) => `$${i * columns.length + j + 1}`).join(',');
+  // Map API column names to database column names
+  const dbColumns = mapTableColumns(tableName, apiColumns);
+  
+  // Check if table has created_at column and if API data includes it
+  const hasCreatedAtInData = dbColumns.includes('created_at');
+  
+  // Always add created_at for timestamp tracking if not in API data
+  const finalDbColumns = hasCreatedAtInData ? dbColumns : [...dbColumns, 'created_at'];
+  
+  // Create parameterized query with correct parameter numbering
+  let paramIndex = 1;
+  const placeholders = chunk.map(() => {
+    const recordPlaceholders = finalDbColumns.map((col, index) => {
+      // If this is the added created_at column (not from API), use CURRENT_TIMESTAMP
+      if (!hasCreatedAtInData && col === 'created_at') {
+        return 'CURRENT_TIMESTAMP';
+      }
+      return `$${paramIndex++}`;
+    }).join(',');
     return `(${recordPlaceholders})`;
   }).join(',');
 
   const query = `
-    INSERT INTO ${tableName} (${columns.map(col => `"${col}"`).join(',')}) 
+    INSERT INTO ${tableName} (${finalDbColumns.map(col => `"${col}"`).join(',')}) 
     VALUES ${placeholders}
   `;
 
-  // Flatten values for parameterized query
-  const values = chunk.flatMap(record => columns.map(col => record[col]));
+  // Flatten values for parameterized query using original API column names
+  // Only include values for columns that come from API data (not the added created_at)
+  const values = chunk.flatMap(record => apiColumns.map(col => record[col]));
 
+  if (values.length === 0) {
+    console.error(`❌ No values to insert for chunk of ${chunk.length} records`);
+    return { insertedRows: 0 };
+  }
+
+  console.log(`🔄 Column mapping for ${tableName}: API columns (${apiColumns.length}) -> DB columns (${finalDbColumns.length})`);
+  console.log(`🔧 Parameters: ${values.length}, Records: ${chunk.length}, Columns per record: ${apiColumns.length}`);
+  
   const result = await client.query(query, values);
   return { insertedRows: result.rowCount || 0 };
 }
 
 /**
- * Parse Turkish date format to ISO date
+ * Parse and validate ISO date format
+ * Enhanced with 90-day rule validation
  */
 function parseBeginDate(beginDate: string): string {
-  // Convert DD.MM.YYYY to YYYY-MM-DD
-  const [day, month, year] = beginDate.split('.');
-  return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+  // Accept ISO format YYYY-MM-DD directly
+  const isoDate = beginDate;
+  
+  // Validate date format
+  const parsed = new Date(isoDate);
+  if (isNaN(parsed.getTime()) || !isoDate.match(/^\d{4}-\d{2}-\d{2}$/)) {
+    throw new Error(`Invalid date format: ${beginDate}. Expected YYYY-MM-DD`);
+  }
+  
+  return isoDate;
 }
 
 /**

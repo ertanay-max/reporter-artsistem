@@ -545,4 +545,161 @@ export const fetchCategoriesFiltered = async (params: {
   return categoriesAPI.getFiltered(params);
 };
 
+// Phase 2: Category Filter API Types and Functions
+export interface CategoryFilterItem {
+  id: string;
+  name: string;
+  slug: string;
+  full_path: string;
+  record_count: number;
+  parent_id?: string;
+}
+
+export interface CategoryFilterResponse {
+  categories: CategoryFilterItem[];
+  total: number;
+  level: number;
+  applied_filters: {
+    brands?: string[];
+    kategori1?: string;
+    kategori2?: string;
+    kategori3?: string;
+  };
+}
+
+// Enhanced brands response with category filtering support
+export interface BrandsFilterResponse {
+  brands: BrandItem[];
+  total: number;
+  search?: string;
+  applied_filters?: {
+    kategori1?: string;
+    kategori2?: string;
+    kategori3?: string;
+  };
+}
+
+// Category Filter API - Phase 2 Implementation
+export const categoryFiltersAPI = {
+  // Get Level 1 categories (optionally filtered by brands)
+  getLevel1: async (params: { 
+    brands?: string[];
+    limit?: number;
+  } = {}): Promise<CategoryFilterResponse> => {
+    const requestParams = {
+      ...params,
+      brands: params.brands?.length ? params.brands.join(',') : undefined,
+    };
+
+    const { data: response } = await apiClient.get('/api/filters/categories/1', { 
+      params: requestParams 
+    });
+    
+    if (!response.success || !response.data) {
+      throw new Error('Invalid API response');
+    }
+    
+    return response.data as CategoryFilterResponse;
+  },
+
+  // Get Level 2 categories (filtered by Level 1 + brands)
+  getLevel2: async (params: { 
+    kategori1: string;
+    brands?: string[];
+    limit?: number;
+  }): Promise<CategoryFilterResponse> => {
+    const requestParams = {
+      ...params,
+      brands: params.brands?.length ? params.brands.join(',') : undefined,
+    };
+
+    const { data: response } = await apiClient.get('/api/filters/categories/2', { 
+      params: requestParams 
+    });
+    
+    if (!response.success || !response.data) {
+      throw new Error('Invalid API response');
+    }
+    
+    return response.data as CategoryFilterResponse;
+  },
+
+  // Get Level 3 categories (filtered by Level 1,2 + brands)  
+  getLevel3: async (params: { 
+    kategori1: string;
+    kategori2: string;
+    brands?: string[];
+    limit?: number;
+  }): Promise<CategoryFilterResponse> => {
+    const requestParams = {
+      ...params,
+      brands: params.brands?.length ? params.brands.join(',') : undefined,
+    };
+
+    const { data: response } = await apiClient.get('/api/filters/categories/3', { 
+      params: requestParams 
+    });
+    
+    if (!response.success || !response.data) {
+      throw new Error('Invalid API response');
+    }
+    
+    return response.data as CategoryFilterResponse;
+  },
+
+  // Get brands filtered by categories (reverse filtering)
+  getBrandsByCategories: async (params: { 
+    kategori1?: string;
+    kategori2?: string;
+    kategori3?: string;
+    search?: string;
+    limit?: number;
+    page?: number;
+  } = {}): Promise<BrandsFilterResponse> => {
+    const { data: response } = await apiClient.get('/api/filters/brands', { params });
+    
+    if (!response.success || !response.data) {
+      throw new Error('Invalid API response');
+    }
+    
+    return response.data as BrandsFilterResponse;
+  }
+};
+
+// Generic fetchers for React Query - Phase 2
+export const fetchCategoriesLevel1 = async (params: { 
+  brands?: string[];
+  limit?: number;
+} = {}) => {
+  return categoryFiltersAPI.getLevel1(params);
+};
+
+export const fetchCategoriesLevel2 = async (params: { 
+  kategori1: string;
+  brands?: string[];
+  limit?: number;
+}) => {
+  return categoryFiltersAPI.getLevel2(params);
+};
+
+export const fetchCategoriesLevel3 = async (params: { 
+  kategori1: string;
+  kategori2: string;
+  brands?: string[];
+  limit?: number;
+}) => {
+  return categoryFiltersAPI.getLevel3(params);
+};
+
+export const fetchBrandsByCategories = async (params: { 
+  kategori1?: string;
+  kategori2?: string;
+  kategori3?: string;
+  search?: string;
+  limit?: number;
+  page?: number;
+} = {}) => {
+  return categoryFiltersAPI.getBrandsByCategories(params);
+};
+
 export default apiClient;

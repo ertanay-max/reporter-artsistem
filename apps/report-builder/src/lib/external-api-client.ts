@@ -13,15 +13,16 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import { retryManager } from './retry-manager';
 import { errorHandler, ErrorCategory } from './error-handling';
+import { logger } from './logger';
 
-// External API Configuration - EXACT specifications
+// External API Configuration - Environment-based
 const EXTERNAL_API_CONFIG = {
-  BASE_URL: 'http://10.12.15.4:8098/api',
-  USERNAME: 'apiuser_local',
-  PASSWORD: 'x6TZluUgNl3zlMyt',
-  TIMEOUT: 5 * 60 * 1000, // 5 minutes
-  MAX_RETRIES: 3,
-  BACKOFF_DELAY: 60 * 60 * 1000, // 1 hour
+  BASE_URL: process.env.API_BASE_URL || 'http://10.12.15.4:8098/api',
+  USERNAME: process.env.API_USERNAME || 'apiuser_local',
+  PASSWORD: process.env.API_PASSWORD || 'x6TZluUgNl3zlMyt',
+  TIMEOUT: parseInt(process.env.API_TIMEOUT || '300000'), // 5 minutes
+  MAX_RETRIES: parseInt(process.env.API_MAX_RETRIES || '3'),
+  BACKOFF_DELAY: parseInt(process.env.API_BACKOFF_DELAY || '3600000'), // 1 hour
 } as const;
 
 // External API Endpoints - EXACT URLs
@@ -164,6 +165,8 @@ export interface QuarterlyUrl {
   endDate: string;   // YYYY-MM-DD
   url: string;
   tableName: 'satislar' | 'alislar';
+  isPermanent?: boolean;  // Added for boundary awareness
+  isOngoing?: boolean;    // Added for boundary awareness
 }
 
 /**
@@ -225,7 +228,7 @@ export class ExternalApiClient {
         }
 
         this.lastRequestTime = now;
-        console.log(`🌐 External API Request: ${config.method?.toUpperCase()} ${config.url}`);
+        logger.debug(`🌐 External API Request: ${config.method?.toUpperCase()} ${config.url}`);
         return config;
       },
       (error) => Promise.reject(error)
@@ -234,12 +237,12 @@ export class ExternalApiClient {
     // Response interceptor for error handling
     this.client.interceptors.response.use(
       (response) => {
-        console.log(`✅ External API Success: ${response.status} - ${response.config.url}`);
+        logger.debug(`✅ External API Success: ${response.status} - ${response.config.url}`);
         return response;
       },
       (error: AxiosError) => {
         const apiError = this.classifyError(error);
-        console.error(`❌ External API Error: ${apiError.type} - ${apiError.message}`);
+        logger.error(`❌ External API Error: ${apiError.type} - ${apiError.message}`);
         throw apiError;
       }
     );
@@ -355,7 +358,7 @@ export class ExternalApiClient {
       // If circuit breaker is tripped, implement backoff
       if (result.circuitBreakerTripped) {
         this.retryBackoffUntil = Date.now() + EXTERNAL_API_CONFIG.BACKOFF_DELAY;
-        console.error(`🚨 Circuit breaker tripped for ${operationName}, entering 1-hour backoff period`);
+        logger.warn(`🚨 Circuit breaker tripped for ${operationName}, entering 1-hour backoff period`);
       }
 
       throw enhancedError;
@@ -470,7 +473,7 @@ export class ExternalApiClient {
     return this.executeWithRetry(async () => {
       try {
         const dateRange = endDate ? `${beginDate} to ${endDate}` : `from ${beginDate}`;
-        console.log(`📡 Requesting Satislar data ${dateRange}...`);
+        logger.info(`📡 Requesting Satislar data ${dateRange}...`);
         
         const params: any = { beginDate };
         if (endDate) {
@@ -485,7 +488,7 @@ export class ExternalApiClient {
         
         // Handle 400 errors specifically
         if (response.status === 400) {
-          console.warn(`⚠️ 400 error for Satislar with date range ${dateRange}:`, response.data);
+          logger.warn(`⚠️ 400 error for Satislar with date range ${dateRange}:`, response.data);
           throw new ExternalApiError(
             ApiErrorType.DATA_FORMAT_ERROR,
             `Invalid date parameter for Satislar API: ${dateRange}. Response: ${JSON.stringify(response.data)}`,
@@ -515,7 +518,7 @@ export class ExternalApiClient {
           throw error;
         }
         
-        console.error(`❌ getSatislar failed for date range ${beginDate}${endDate ? ` to ${endDate}` : ''}:`, error);
+        logger.error(`❌ getSatislar failed for date range ${beginDate}${endDate ? ` to ${endDate}` : ''}:`, error);
         throw new ExternalApiError(
           ApiErrorType.API_ERROR,
           `getSatislar failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -555,7 +558,7 @@ export class ExternalApiClient {
     return this.executeWithRetry(async () => {
       try {
         const dateRange = endDate ? `${beginDate} to ${endDate}` : `from ${beginDate}`;
-        console.log(`📡 Requesting Alislar data ${dateRange}...`);
+        logger.info(`📡 Requesting Alislar data ${dateRange}...`);
         
         const params: any = { beginDate };
         if (endDate) {
@@ -570,7 +573,7 @@ export class ExternalApiClient {
         
         // Handle 400 errors specifically
         if (response.status === 400) {
-          console.warn(`⚠️ 400 error for Alislar with date range ${dateRange}:`, response.data);
+          logger.warn(`⚠️ 400 error for Alislar with date range ${dateRange}:`, response.data);
           throw new ExternalApiError(
             ApiErrorType.DATA_FORMAT_ERROR,
             `Invalid date parameter for Alislar API: ${dateRange}. Response: ${JSON.stringify(response.data)}`,
@@ -600,7 +603,7 @@ export class ExternalApiClient {
           throw error;
         }
         
-        console.error(`❌ getAlislar failed for date range ${beginDate}${endDate ? ` to ${endDate}` : ''}:`, error);
+        logger.error(`❌ getAlislar failed for date range ${beginDate}${endDate ? ` to ${endDate}` : ''}:`, error);
         throw new ExternalApiError(
           ApiErrorType.API_ERROR,
           `getAlislar failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -612,10 +615,25 @@ export class ExternalApiClient {
   }
 
   /**
+   * Calculate beginDate for 90-day window (Turkish format: DD.MM.YYYY)
+   * Implements the new 90-day rule for permanent vs regular data
+   */
+  getBeginDateLast90Days(): string {
+    const { getBeginDateFor90DaySync } = require('./sync-boundaries');
+    const formattedDate = getBeginDateFor90DaySync();
+    
+    logger.debug(`📅 Generated begin date for 90-day window: ${formattedDate}`);
+    return formattedDate;
+  }
+
+  /**
+   * @deprecated Use getBeginDateLast90Days() instead
    * Calculate beginDate for last 3 months (Turkish format: DD.MM.YYYY)
-   * Enhanced with validation and proper date handling
+   * Kept for backward compatibility
    */
   getBeginDateLast3Months(): string {
+    logger.warn('⚠️ getBeginDateLast3Months() is deprecated. Use getBeginDateLast90Days() instead.');
+    
     const now = new Date();
     const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
     
@@ -637,9 +655,31 @@ export class ExternalApiClient {
     const year = threeMonthsAgo.getFullYear();
     
     const formattedDate = `${day}.${month}.${year}`;
-    console.log(`📅 Generated begin date for last 3 months: ${formattedDate} (from ${now.toISOString().split('T')[0]})`);
+    logger.debug(`📅 Generated begin date for last 3 months (deprecated): ${formattedDate} (from ${now.toISOString().split('T')[0]})`);
     
     return formattedDate;
+  }
+
+  /**
+   * Get optimal begin date for a table using 90-day rule
+   */
+  getOptimalBeginDate(tableName: string, requestedDate?: string): string {
+    const { shouldUse90DayWindow } = require('./sync-boundaries');
+    
+    const recommendation = shouldUse90DayWindow(tableName, requestedDate);
+    
+    if (recommendation.use90Day && recommendation.suggestedDate) {
+      logger.info(`📅 Using 90-day window for ${tableName}: ${recommendation.suggestedDate} (${recommendation.reason})`);
+      return recommendation.suggestedDate;
+    }
+    
+    if (requestedDate) {
+      logger.info(`📅 Using requested date for ${tableName}: ${requestedDate}`);
+      return requestedDate;
+    }
+    
+    // Fallback to 90-day window
+    return this.getBeginDateLast90Days();
   }
 
   /**
@@ -651,7 +691,7 @@ export class ExternalApiClient {
       await this.getAktifCariler();
       return true;
     } catch (error) {
-      console.error('External API connection test failed:', error);
+      logger.error('External API connection test failed:', error);
       return false;
     }
   }
@@ -672,20 +712,46 @@ export class ExternalApiClient {
    * Reset backoff (for manual override - use carefully!)
    */
   resetBackoff(): void {
-    console.warn('🔓 Manual backoff reset - use with extreme caution!');
+    logger.warn('🔓 Manual backoff reset - use with extreme caution!');
     this.retryBackoffUntil = 0;
   }
 
   /**
-   * Generate 144 quarterly URLs for comprehensive data migration (2007-2025)
-   * Supports both satislar and alislar tables
+   * Generate quarterly URLs for boundary-aware data migration
+   * Supports both satislar and alislar tables with sync boundaries
+   * - Permanent data: 2007-2025 Q1 (handled by permanent data download)
+   * - Ongoing data: 2025 Q2+ (handled by regular sync)
    */
-  generateQuarterlyUrls(startYear: number, endYear: number): QuarterlyUrl[] {
+  generateQuarterlyUrls(
+    startYear: number, 
+    endYear: number, 
+    options: {
+      respectBoundaries?: boolean;
+      onlyOngoing?: boolean;
+      onlyPermanent?: boolean;
+    } = {}
+  ): QuarterlyUrl[] {
     const quarterlyUrls: QuarterlyUrl[] = [];
     const currentDate = new Date();
     const currentYear = currentDate.getFullYear();
     const currentMonth = currentDate.getMonth() + 1; // 1-based month
     const currentQuarter = Math.ceil(currentMonth / 3);
+    
+    const {
+      respectBoundaries = true,
+      onlyOngoing = false,
+      onlyPermanent = false
+    } = options;
+    
+    // Import boundary configuration dynamically to avoid circular dependencies
+    let syncBoundariesManager: any = null;
+    try {
+      const boundaries = require('./sync-boundaries');
+      syncBoundariesManager = boundaries.syncBoundariesManager;
+    } catch (error) {
+      logger.warn('Sync boundaries not available, using legacy mode');
+      respectBoundaries && logger.warn('Boundary checks disabled due to import error');
+    }
 
     for (let year = startYear; year <= endYear; year++) {
       for (let quarter = 1; quarter <= 4; quarter++) {
@@ -699,10 +765,35 @@ export class ExternalApiClient {
           continue;
         }
 
+        // Boundary checks
+        let isPermanent = false;
+        let isOngoing = false;
+        
+        if (respectBoundaries && syncBoundariesManager) {
+          isPermanent = syncBoundariesManager.isPermanentQuarter(year, quarter);
+          isOngoing = syncBoundariesManager.isOngoingQuarter(year, quarter);
+          
+          // Apply filtering based on options
+          if (onlyOngoing && !isOngoing) {
+            continue;
+          }
+          
+          if (onlyPermanent && !isPermanent) {
+            continue;
+          }
+        }
+
         const quarterDates = this.getQuarterDates(year, quarter);
         
         // Generate URLs for both satislar and alislar
         ['satislar', 'alislar'].forEach(tableName => {
+          // Additional table-specific boundary checks
+          if (respectBoundaries && syncBoundariesManager) {
+            if (!syncBoundariesManager.shouldSyncQuarter(year, quarter, tableName)) {
+              return; // Skip this quarter for this table
+            }
+          }
+          
           const endpoint = tableName === 'satislar' ? ENDPOINTS.SATISLAR : ENDPOINTS.ALISLAR;
           const url = `${endpoint}?beginDate=${quarterDates.beginDate}&endDate=${quarterDates.endDate}`;
           
@@ -712,14 +803,63 @@ export class ExternalApiClient {
             beginDate: quarterDates.beginDate,
             endDate: quarterDates.endDate,
             url,
-            tableName: tableName as 'satislar' | 'alislar'
+            tableName: tableName as 'satislar' | 'alislar',
+            isPermanent,
+            isOngoing
           });
         });
       }
     }
 
-    console.log(`📅 Generated ${quarterlyUrls.length} quarterly URLs (${startYear}-${endYear})`);
+    const boundaryInfo = respectBoundaries && syncBoundariesManager ? {
+      permanent: quarterlyUrls.filter(q => q.isPermanent).length,
+      ongoing: quarterlyUrls.filter(q => q.isOngoing).length,
+      boundariesRespected: true
+    } : {
+      boundariesRespected: false
+    };
+    
+    logger.debug(`📅 Generated ${quarterlyUrls.length} quarterly URLs (${startYear}-${endYear})`, {
+      boundaryInfo,
+      options: { respectBoundaries, onlyOngoing, onlyPermanent }
+    });
     return quarterlyUrls;
+  }
+
+  /**
+   * Generate only ongoing quarterly URLs (boundary-aware)
+   * Used for regular sync operations
+   */
+  generateOngoingQuarterlyUrls(endYear?: number): QuarterlyUrl[] {
+    const currentYear = endYear || new Date().getFullYear();
+    
+    return this.generateQuarterlyUrls(2025, currentYear, {
+      respectBoundaries: true,
+      onlyOngoing: true
+    });
+  }
+
+  /**
+   * Generate only permanent quarterly URLs (boundary-aware)
+   * Used for historical data verification
+   */
+  generatePermanentQuarterlyUrls(): QuarterlyUrl[] {
+    return this.generateQuarterlyUrls(2007, 2025, {
+      respectBoundaries: true,
+      onlyPermanent: true
+    });
+  }
+
+  /**
+   * Get boundary-aware URLs for a specific table
+   */
+  generateQuarterlyUrlsForTable(
+    tableName: 'satislar' | 'alislar',
+    startYear: number = 2025,
+    endYear?: number
+  ): QuarterlyUrl[] {
+    const allUrls = this.generateOngoingQuarterlyUrls(endYear);
+    return allUrls.filter(url => url.tableName === tableName);
   }
 
   /**
@@ -742,7 +882,7 @@ export class ExternalApiClient {
     
     const quarterDates = this.getQuarterDates(currentYear, quarter);
     
-    console.log(`📅 Current quarter URLs: Q${quarter} ${currentYear} (${quarterDates.beginDate} to ${quarterDates.endDate})`);
+    logger.debug(`📅 Current quarter URLs: Q${quarter} ${currentYear} (${quarterDates.beginDate} to ${quarterDates.endDate})`);
     
     return quarterDates;
   }
@@ -798,15 +938,46 @@ export class ExternalApiClient {
       message: 'Empty data response detected'
     };
     
-    console.warn(`⚠️ Empty Data Response: ${tableName} - ${url} (${recordCount} records)`);
+    logger.warn(`⚠️ Empty Data Response: ${tableName} - ${url} (${recordCount} records)`);
     
     // Log to console for now, could be extended to write to file or database
-    console.log('📊 Empty Data Log:', JSON.stringify(logEntry, null, 2));
+    logger.debug('📊 Empty Data Log:', JSON.stringify(logEntry, null, 2));
   }
 }
+
+// Enhanced helper functions for 90-day rule integration
+const validateDateForTable = (date: string, tableName: string): { valid: boolean; adjustedDate?: string; warning?: string } => {
+  try {
+    const { validateSyncBoundary, getBeginDateFor90DaySync } = require('./sync-boundaries');
+    
+    // Parse Turkish date format DD.MM.YYYY to YYYY-MM-DD
+    const dateParts = date.split('.');
+    if (dateParts.length !== 3) {
+      return { valid: false };
+    }
+    
+    const isoDate = `${dateParts[2]}-${dateParts[1].padStart(2, '0')}-${dateParts[0].padStart(2, '0')}`;
+    const validation = validateSyncBoundary(isoDate, tableName);
+    
+    if (!validation.valid && validation.action === 'skip') {
+      const adjustedDate = getBeginDateFor90DaySync();
+      return {
+        valid: false,
+        adjustedDate,
+        warning: validation.reason
+      };
+    }
+    
+    return { valid: validation.valid };
+  } catch (error) {
+    logger.warn('Date validation failed, allowing original date:', error);
+    return { valid: true };
+  }
+};
 
 // Singleton instance
 export const externalApiClient = new ExternalApiClient();
 
 // Export for testing and manual operations
+export { validateDateForTable };
 export default externalApiClient;

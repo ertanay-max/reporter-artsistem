@@ -2,127 +2,137 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, Search, Plus, X, TreePine, ChevronRight } from 'lucide-react';
+import { ChevronDown, Search, X } from 'lucide-react';
 import { useDebounce } from '@/lib/hooks/use-debounce';
-import { fetchCategories, fetchCategoriesFiltered, CategoryItem, Brand, Cari } from '@/lib/api-client';
+import {
+  fetchCategoriesLevel1,
+  fetchCategoriesLevel2,
+  fetchCategoriesLevel3,
+  CategoryFilterItem
+} from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Brand } from '@/components/ui/multi-select-brand';
 
-export interface Category {
-  id: string;
-  name: string;
-  level: 1 | 2 | 3;
-  parent_id?: string;
-  full_path?: string;
-  is_available: boolean;
-  product_count: number;
+// Selected categories state structure
+export interface SelectedCategories {
+  kategori1?: string[];
+  kategori2?: string[];
+  kategori3?: string[];
 }
 
 interface MultiSelectCategoryProps {
-  selectedCategories: Category[];
-  onCategoriesChange: (categories: Category[]) => void;
-  selectedBrands?: Brand[];
-  selectedCariler?: Cari[];
-  className?: string;
+  level: 1 | 2 | 3;
+  selectedBrands: Brand[];
+  selectedCategories: SelectedCategories;
+  onCategoryChange: (level: number, categories: string[]) => void;
   placeholder?: string;
   disabled?: boolean;
+  showAllOption?: boolean; // For levels 2&3
+  className?: string;
 }
 
 export function MultiSelectCategory({
+  level,
+  selectedBrands,
   selectedCategories,
-  onCategoriesChange,
-  selectedBrands = [],
-  selectedCariler = [],
-  className,
+  onCategoryChange,
   placeholder = "Kategori seçiniz...",
-  disabled = false
+  disabled = false,
+  showAllOption = false,
+  className
 }: MultiSelectCategoryProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedForAdd, setSelectedForAdd] = useState<Category[]>([]);
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
+  const [selectedForAdd, setSelectedForAdd] = useState<string[]>([]);
 
   // Debounce search term for API efficiency
   const debouncedSearchTerm = useDebounce(searchTerm, 300);
 
-  // Determine if we should use filtered API (when brands or cariler are selected)
-  const hasFilters = selectedBrands.length > 0 || selectedCariler.length > 0;
+  // Get current level's selected categories
+  const currentLevelSelected = selectedCategories[`kategori${level}` as keyof SelectedCategories] || [];
 
-  // Fetch categories with hierarchical structure
+  // Prepare query parameters based on level and dependencies
+  const queryParams = useMemo(() => {
+    const brands = selectedBrands.map(b => b.id.toString());
+    
+    switch (level) {
+      case 1:
+        return { brands: brands.length > 0 ? brands : undefined };
+      case 2:
+        const kategori1 = selectedCategories.kategori1?.[0]; // Take first for dependency
+        return kategori1 ? { kategori1, brands: brands.length > 0 ? brands : undefined } : null;
+      case 3:
+        const kat1 = selectedCategories.kategori1?.[0];
+        const kat2 = selectedCategories.kategori2?.[0];
+        return (kat1 && kat2) ? { kategori1: kat1, kategori2: kat2, brands: brands.length > 0 ? brands : undefined } : null;
+      default:
+        return null;
+    }
+  }, [level, selectedBrands, selectedCategories]);
+
+  // Choose the appropriate fetch function based on level
+  const fetchFunction = useMemo(() => {
+    switch (level) {
+      case 1: return fetchCategoriesLevel1;
+      case 2: return fetchCategoriesLevel2;
+      case 3: return fetchCategoriesLevel3;
+      default: return fetchCategoriesLevel1;
+    }
+  }, [level]);
+
+  // Fetch categories based on level and dependencies
   const { data: categoriesData, isLoading, error } = useQuery({
-    queryKey: ['categories', debouncedSearchTerm, hasFilters, selectedBrands.map(b => b.id), selectedCariler.map(c => c.cari_kod)],
+    queryKey: ['categories', level, debouncedSearchTerm, queryParams],
     queryFn: () => {
-      if (hasFilters) {
-        // Use filtered categories API
-        return fetchCategoriesFiltered({ 
-          search: debouncedSearchTerm || undefined,
-          limit: 500,
-          flat: false,
-          brands: selectedBrands.map(b => b.id.toString()),
-          cariler: selectedCariler.map(c => c.cari_kod)
-        });
-      } else {
-        // Use regular categories API
-        return fetchCategories({ 
-          search: debouncedSearchTerm || undefined,
-          limit: 500,
-          flat: false,
-          includeCount: true
-        });
+      if (!queryParams && level > 1) {
+        // Return empty result if dependencies not met
+        return { categories: [], total: 0, level, applied_filters: {} };
       }
+      return fetchFunction(queryParams || {});
     },
-    staleTime: hasFilters ? 1 * 60 * 1000 : 5 * 60 * 1000, // Shorter cache for filtered results
+    enabled: level === 1 || queryParams !== null, // Only fetch if dependencies are met
+    staleTime: 2 * 60 * 1000, // 2 minutes
     gcTime: 10 * 60 * 1000, // 10 minutes
   });
 
-  // Convert hierarchical API categories to flat list for selection
-  const availableCategories: Category[] = useMemo(() => {
-    if (!categoriesData?.hierarchical) return [];
+  // Filter categories based on search term
+  const filteredCategories = useMemo(() => {
+    if (!categoriesData?.categories) return [];
     
-    const flattenCategories = (cats: CategoryItem[], parentPath = ''): Category[] => {
-      const result: Category[] = [];
-      
-      cats.forEach(cat => {
-        const currentPath = parentPath ? `${parentPath} > ${cat.name}` : cat.name;
-        
-        // Add current category
-        const category: Category = {
-          id: cat.id,
-          name: cat.name,
-          level: cat.level,
-          parent_id: cat.parent_id,
-          full_path: currentPath,
-          is_available: cat.is_available,
-          product_count: 'product_count' in cat ? cat.product_count : ('filtered_count' in cat ? cat.filtered_count : 0)
-        };
-        
-        // Only add if not already selected
-        if (!selectedCategories.find(selected => selected.id === category.id)) {
-          result.push(category);
-        }
-        
-        // Recursively add children
-        if (cat.children && cat.children.length > 0) {
-          result.push(...flattenCategories(cat.children, currentPath));
-        }
+    if (!debouncedSearchTerm) {
+      return categoriesData.categories;
+    }
+    
+    return categoriesData.categories.filter(cat => 
+      cat.name.toLowerCase().includes(debouncedSearchTerm.toLowerCase())
+    );
+  }, [categoriesData?.categories, debouncedSearchTerm]);
+
+  // Add "Tümü" option for levels 2 and 3
+  const displayCategories = useMemo(() => {
+    const categories = [...filteredCategories];
+    
+    if (showAllOption && level > 1 && categories.length > 0 && !debouncedSearchTerm) {
+      categories.unshift({
+        id: 'all',
+        name: 'Tümü',
+        slug: 'all',
+        full_path: 'Tümü',
+        record_count: categories.reduce((sum, cat) => sum + cat.record_count, 0),
+        parent_id: undefined
       });
-      
-      return result;
-    };
+    }
     
-    return flattenCategories(categoriesData.hierarchical);
-  }, [categoriesData?.hierarchical, selectedCategories]);
+    return categories;
+  }, [filteredCategories, showAllOption, level, debouncedSearchTerm]);
 
-  // Hierarchical categories for display
-  const hierarchicalCategories: CategoryItem[] = useMemo(() => {
-    return categoriesData?.hierarchical || [];
-  }, [categoriesData?.hierarchical]);
-
-  // Reset search when popover closes
+  // Reset search and selections when popover closes
   useEffect(() => {
     if (!isOpen) {
       setSearchTerm('');
@@ -130,193 +140,130 @@ export function MultiSelectCategory({
     }
   }, [isOpen]);
 
-  // Clear selected categories when filter dependencies change significantly
+  // Auto-clear cascading: Level 1 change clears Level 2&3
   useEffect(() => {
-    // Only clear if we have selected categories and filters changed
-    if (selectedCategories.length > 0 && hasFilters) {
-      // Note: In a production app, you might want to be smarter about this
-      // For now, we let the user manually manage their selections
+    if (level === 1) {
+      // When level 1 changes, clear level 2 and 3
+      const currentSelected = selectedCategories.kategori1 || [];
+      if (currentSelected.length === 0) {
+        // Level 1 was cleared, clear dependent levels
+        if (selectedCategories.kategori2?.length || selectedCategories.kategori3?.length) {
+          onCategoryChange(2, []);
+          onCategoryChange(3, []);
+        }
+      }
+    } else if (level === 2) {
+      // When level 2 changes, clear level 3
+      const currentSelected = selectedCategories.kategori2 || [];
+      if (currentSelected.length === 0) {
+        if (selectedCategories.kategori3?.length) {
+          onCategoryChange(3, []);
+        }
+      }
     }
-  }, [selectedBrands, selectedCariler]); // Don't include selectedCategories to avoid infinite loops
+  }, [selectedCategories, level, onCategoryChange]);
 
   // Handle category toggle for adding
-  const handleCategoryToggle = (category: Category) => {
+  const handleCategoryToggle = (categoryId: string) => {
     setSelectedForAdd(current => {
-      const exists = current.find(c => c.id === category.id);
+      const exists = current.includes(categoryId);
       if (exists) {
-        return current.filter(c => c.id !== category.id);
+        return current.filter(id => id !== categoryId);
       } else {
-        // Smart selection: If parent is selected, also include relevant children
-        const newSelection = [...current, category];
-        
-        // If this is a parent category (level 1 or 2), optionally include children
-        // For now, just select the individual category
-        return newSelection;
+        // Handle "Tümü" special case
+        if (categoryId === 'all') {
+          // If "Tümü" is selected, clear all other selections
+          return ['all'];
+        } else {
+          // If individual category is selected, remove "Tümü" if present
+          const newSelection = current.filter(id => id !== 'all');
+          return [...newSelection, categoryId];
+        }
       }
     });
   };
 
-  // Handle category expansion in hierarchical view
-  const handleCategoryExpand = (categoryId: string) => {
-    setExpandedCategories(current => {
-      const newSet = new Set(current);
-      if (newSet.has(categoryId)) {
-        newSet.delete(categoryId);
-      } else {
-        newSet.add(categoryId);
-      }
-      return newSet;
-    });
+  // Handle "Tümü" selection - if selected, clear all others
+  const handleAllSelection = () => {
+    const allSelected = selectedForAdd.includes('all');
+    if (allSelected) {
+      setSelectedForAdd([]);
+    } else {
+      setSelectedForAdd(['all']);
+    }
   };
 
   // Add selected categories to the main selection
   const handleAddCategories = () => {
     if (selectedForAdd.length > 0) {
-      // Prevent duplicates
-      const newCategories = selectedForAdd.filter(
-        category => !selectedCategories.find(selected => selected.id === category.id)
-      );
-      onCategoriesChange([...selectedCategories, ...newCategories]);
+      // Convert selected IDs to names for storage
+      const selectedNames = selectedForAdd.map(id => {
+        if (id === 'all') return 'Tümü';
+        const category = displayCategories.find(cat => cat.id === id);
+        return category?.name || id;
+      });
+      
+      onCategoryChange(level, selectedNames);
       setSelectedForAdd([]);
       setIsOpen(false);
     }
   };
 
   // Remove individual category from selection
-  const handleRemoveCategory = (categoryId: string) => {
-    onCategoriesChange(selectedCategories.filter(category => category.id !== categoryId));
+  const handleRemoveCategory = (categoryName: string) => {
+    const currentSelected = currentLevelSelected.filter(name => name !== categoryName);
+    onCategoryChange(level, currentSelected);
   };
 
-  // Clear all selected categories
+  // Clear all selected categories for this level
   const handleClearAll = () => {
-    onCategoriesChange([]);
+    onCategoryChange(level, []);
   };
 
-  // Render hierarchical category tree
-  const renderCategoryTree = (categories: CategoryItem[], level = 0) => {
-    return categories.map((category) => {
-      const isSelectedForAdd = selectedForAdd.find(c => c.id === category.id);
-      const hasChildren = category.children && category.children.length > 0;
-      const isExpanded = expandedCategories.has(category.id);
-      const isAlreadySelected = selectedCategories.find(c => c.id === category.id);
-      
-      const categoryItem: Category = {
-        id: category.id,
-        name: category.name,
-        level: category.level,
-        parent_id: category.parent_id,
-        is_available: category.is_available,
-        product_count: 'product_count' in category ? category.product_count : ('filtered_count' in category ? category.filtered_count : 0)
-      };
+  // Check if category is disabled (depends on level dependencies)
+  const isComponentDisabled = useMemo(() => {
+    if (disabled) return true;
+    
+    // Level 2 disabled if no kategori1 selected
+    if (level === 2 && (!selectedCategories.kategori1 || selectedCategories.kategori1.length === 0)) {
+      return true;
+    }
+    
+    // Level 3 disabled if no kategori1 or kategori2 selected
+    if (level === 3) {
+      const hasKat1 = selectedCategories.kategori1 && selectedCategories.kategori1.length > 0;
+      const hasKat2 = selectedCategories.kategori2 && selectedCategories.kategori2.length > 0;
+      return !hasKat1 || !hasKat2;
+    }
+    
+    return false;
+  }, [disabled, level, selectedCategories]);
 
-      return (
-        <div key={category.id} className="space-y-1">
-          <div
-            className={cn(
-              "flex items-center space-x-2 rounded-md px-2 py-1.5 text-sm transition-colors",
-              level > 0 && "ml-4",
-              !isAlreadySelected && "cursor-pointer hover:bg-accent hover:text-accent-foreground",
-              isSelectedForAdd && "bg-accent text-accent-foreground",
-              isAlreadySelected && "opacity-50 cursor-not-allowed",
-              !category.is_available && "opacity-40"
-            )}
-          >
-            {/* Expand/Collapse Button */}
-            {hasChildren && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleCategoryExpand(category.id);
-                }}
-                className="p-0.5 rounded hover:bg-muted"
-              >
-                <ChevronRight 
-                  className={cn(
-                    "h-3 w-3 transition-transform",
-                    isExpanded && "rotate-90"
-                  )} 
-                />
-              </button>
-            )}
-            {!hasChildren && <div className="w-4" />}
-
-            {/* Checkbox */}
-            {!isAlreadySelected && (
-              <div 
-                onClick={() => !isAlreadySelected && handleCategoryToggle(categoryItem)}
-                className={cn(
-                  "flex h-4 w-4 items-center justify-center rounded-sm border border-primary shrink-0",
-                  isSelectedForAdd 
-                    ? "bg-primary text-primary-foreground" 
-                    : "border-muted-foreground",
-                  !category.is_available && "opacity-40"
-                )}
-              >
-                {isSelectedForAdd && (
-                  <div className="h-2 w-2 bg-primary-foreground rounded-xs" />
-                )}
-              </div>
-            )}
-
-            {/* Category Info */}
-            <div 
-              className="flex-1 min-w-0"
-              onClick={() => !isAlreadySelected && hasChildren && handleCategoryExpand(category.id)}
-            >
-              <div className="flex items-center gap-2">
-                <span className="truncate font-medium">
-                  {category.name}
-                </span>
-                
-                {/* Level badge */}
-                <Badge 
-                  variant={category.level === 1 ? 'default' : category.level === 2 ? 'secondary' : 'outline'}
-                  className="h-4 px-1.5 text-xs shrink-0"
-                >
-                  {category.level === 1 ? 'Kat1' : category.level === 2 ? 'Kat2' : 'Kat3'}
-                </Badge>
-
-                {/* Product count */}
-                <span className="text-xs text-muted-foreground shrink-0">
-                  ({category.product_count})
-                </span>
-                
-                {isAlreadySelected && (
-                  <Badge variant="default" className="h-4 px-1.5 text-xs">
-                    Seçildi
-                  </Badge>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Children */}
-          {hasChildren && isExpanded && (
-            <div className="ml-2">
-              {renderCategoryTree(category.children!, level + 1)}
-            </div>
-          )}
-        </div>
-      );
-    });
+  // Generate placeholder based on level and dependencies
+  const getPlaceholder = () => {
+    if (isComponentDisabled) {
+      if (level === 2) return "Önce Kategori 1 seçiniz...";
+      if (level === 3) return "Önce Kategori 1 ve 2 seçiniz...";
+    }
+    return placeholder;
   };
 
   return (
     <div className={cn("space-y-2", className)}>
       {/* Multi-Select Trigger */}
-      <Popover open={isOpen && !disabled} onOpenChange={setIsOpen}>
+      <Popover open={isOpen && !isComponentDisabled} onOpenChange={setIsOpen}>
         <PopoverTrigger asChild>
           <Button
             variant="outline"
             role="combobox"
             aria-expanded={isOpen}
-            disabled={disabled}
+            disabled={isComponentDisabled}
             className="w-full justify-between text-left font-normal"
           >
             <span className="truncate">
-              {selectedCategories.length === 0 
-                ? placeholder
-                : `${selectedCategories.length} kategori seçildi`
+              {currentLevelSelected.length === 0 
+                ? getPlaceholder()
+                : `${currentLevelSelected.length} kategori seçildi`
               }
             </span>
             <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
@@ -337,22 +284,20 @@ export function MultiSelectCategory({
               />
             </div>
             
-            {/* Filter Status */}
-            {hasFilters && (
-              <div className="mt-2 text-xs text-muted-foreground">
-                <div className="flex items-center gap-1">
-                  <Badge variant="secondary" className="h-5 px-1.5 text-xs">
-                    Dinamik
-                  </Badge>
-                  <span>
-                    {selectedBrands.length > 0 && `${selectedBrands.length} marka`}
-                    {selectedBrands.length > 0 && selectedCariler.length > 0 && ', '}
-                    {selectedCariler.length > 0 && `${selectedCariler.length} cari`}
-                    {' '}bazlı filtreleme aktif
-                  </span>
-                </div>
+            {/* Level and Dependency Info */}
+            <div className="mt-2 text-xs text-muted-foreground">
+              <div className="flex items-center gap-1">
+                <Badge variant="outline" className="h-5 px-1.5 text-xs">
+                  Kategori {level}
+                </Badge>
+                {selectedBrands.length > 0 && (
+                  <span>• {selectedBrands.length} marka filtreli</span>
+                )}
+                {level > 1 && (
+                  <span>• Hiyerarşik bağımlı</span>
+                )}
               </div>
-            )}
+            </div>
           </div>
 
           <div className="max-h-80 overflow-y-auto">
@@ -370,16 +315,69 @@ export function MultiSelectCategory({
               </div>
             )}
 
-            {/* Category Tree */}
-            {!isLoading && !error && (
+            {/* No Dependencies Met */}
+            {!isLoading && !error && level > 1 && !queryParams && (
+              <div className="p-4 text-center text-sm text-muted-foreground">
+                {level === 2 ? 'Önce Kategori 1 seçiniz' : 'Önce Kategori 1 ve 2 seçiniz'}
+              </div>
+            )}
+
+            {/* Category List */}
+            {!isLoading && !error && queryParams && (
               <div className="p-2">
-                {hierarchicalCategories.length === 0 ? (
+                {displayCategories.length === 0 ? (
                   <div className="p-4 text-center text-sm text-muted-foreground">
                     {searchTerm ? 'Arama kriterine uygun kategori bulunamadı' : 'Kategori bulunamadı'}
                   </div>
                 ) : (
                   <div className="space-y-1">
-                    {renderCategoryTree(hierarchicalCategories)}
+                    {displayCategories.map((category) => {
+                      const isSelectedForAdd = selectedForAdd.includes(category.id);
+                      const isAlreadySelected = currentLevelSelected.includes(category.name);
+                      
+                      return (
+                        <div
+                          key={category.id}
+                          className={cn(
+                            "flex items-center space-x-2 rounded-md px-2 py-1.5 text-sm transition-colors",
+                            !isAlreadySelected && "cursor-pointer hover:bg-accent hover:text-accent-foreground",
+                            isSelectedForAdd && "bg-accent text-accent-foreground",
+                            isAlreadySelected && "opacity-50 cursor-not-allowed"
+                          )}
+                          onClick={() => !isAlreadySelected && handleCategoryToggle(category.id)}
+                        >
+                          {/* Checkbox */}
+                          <Checkbox
+                            checked={isSelectedForAdd}
+                            disabled={isAlreadySelected}
+                            className="h-4 w-4"
+                          />
+
+                          {/* Category Info */}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className={cn(
+                                "truncate font-medium",
+                                category.id === 'all' && "text-primary font-semibold"
+                              )}>
+                                {category.name}
+                              </span>
+                              
+                              {/* Record count */}
+                              <span className="text-xs text-muted-foreground shrink-0">
+                                ({category.record_count})
+                              </span>
+                              
+                              {isAlreadySelected && (
+                                <Badge variant="default" className="h-4 px-1.5 text-xs">
+                                  Seçildi
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -387,7 +385,7 @@ export function MultiSelectCategory({
           </div>
 
           {/* Actions */}
-          {!isLoading && !error && hierarchicalCategories.length > 0 && (
+          {!isLoading && !error && displayCategories.length > 0 && (
             <div className="border-t p-2">
               <Button
                 onClick={handleAddCategories}
@@ -395,7 +393,6 @@ export function MultiSelectCategory({
                 className="w-full"
                 size="sm"
               >
-                <Plus className="mr-2 h-4 w-4" />
                 Ekle ({selectedForAdd.length})
               </Button>
             </div>
@@ -403,53 +400,6 @@ export function MultiSelectCategory({
         </PopoverContent>
       </Popover>
 
-      {/* Selected Categories Display */}
-      {selectedCategories.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-muted-foreground">
-              Seçili Kategoriler ({selectedCategories.length})
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleClearAll}
-              className="h-auto p-0 text-xs text-muted-foreground hover:text-destructive"
-            >
-              Tümünü Temizle
-            </Button>
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {selectedCategories.map((category) => (
-              <Badge
-                key={category.id}
-                variant="secondary"
-                className="text-xs px-2 py-1 pr-1 flex items-center gap-1 max-w-48"
-              >
-                <span className="truncate flex items-center gap-1">
-                  <TreePine className="h-3 w-3" />
-                  {category.name}
-                  <Badge 
-                    variant={category.level === 1 ? 'default' : category.level === 2 ? 'secondary' : 'outline'}
-                    className="h-4 px-1 text-xs shrink-0"
-                  >
-                    {category.level === 1 ? 'K1' : category.level === 2 ? 'K2' : 'K3'}
-                  </Badge>
-                  <span className="text-xs opacity-60">
-                    ({category.product_count})
-                  </span>
-                </span>
-                <button
-                  onClick={() => handleRemoveCategory(category.id)}
-                  className="ml-1 rounded-sm opacity-70 hover:opacity-100 hover:bg-secondary-foreground hover:text-secondary"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </Badge>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -7,7 +7,7 @@
  * - Critical system alerts
  */
 
-import { SyncResult } from './sync-service';
+import { TableSyncResult } from './sync-service';
 
 interface NotificationConfig {
   enableEmail: boolean;
@@ -120,17 +120,23 @@ export class NotificationService {
   /**
    * Send sync recovery notification
    */
-  async sendSyncRecoveryNotification(result: SyncResult): Promise<void> {
+  async sendSyncRecoveryNotification(result: TableSyncResult): Promise<void> {
+    const duration = result.endTime && result.startTime 
+      ? result.endTime.getTime() - result.startTime.getTime()
+      : 0;
+    
     const notification: NotificationPayload = {
       type: NotificationType.SYNC_RECOVERY,
       level: NotificationLevel.INFO,
       title: 'Sync Operation Recovered',
-      message: `Sync operation ${result.sessionId} has recovered successfully!\n\nDuration: ${result.duration}ms\nTables Processed: ${result.statistics.tablesProcessed}\nRecords Inserted: ${result.statistics.recordsInserted.toLocaleString('tr-TR')}\n\nSystem is now stable.`,
+      message: `Table ${result.tableName} sync has recovered successfully!\n\nOperation: ${result.operation}\nStatus: ${result.status}\nRecords Processed: ${result.recordsProcessed.toLocaleString('tr-TR')}\nDuration: ${duration}ms\n\nSystem is now stable.`,
       timestamp: new Date(),
       metadata: {
-        sessionId: result.sessionId,
-        duration: result.duration,
-        statistics: result.statistics
+        tableName: result.tableName,
+        operation: result.operation,
+        status: result.status,
+        recordsProcessed: result.recordsProcessed,
+        duration
       }
     };
 

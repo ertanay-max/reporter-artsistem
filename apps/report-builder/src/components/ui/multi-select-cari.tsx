@@ -173,7 +173,7 @@ export function MultiSelectCari({
           </Button>
         </PopoverTrigger>
         
-        <PopoverContent className="w-96 p-0" align="start">
+        <PopoverContent className="w-full p-0" align="start">
           <div className="p-3 border-b">
             {/* Enhanced Search Input */}
             <div className="relative">
@@ -326,57 +326,6 @@ export function MultiSelectCari({
         </PopoverContent>
       </Popover>
 
-      {/* Enhanced Selected Cariler Display with Transaction Info */}
-      {selectedCariler.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-muted-foreground">
-              Seçili Cariler ({selectedCariler.length})
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleClearAll}
-              className="h-auto p-0 text-xs text-muted-foreground hover:text-destructive"
-            >
-              Tümünü Temizle
-            </Button>
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {selectedCariler.map((cari) => (
-              <Badge
-                key={cari.cari_kod}
-                variant="secondary"
-                className="text-xs px-2 py-1 pr-1 flex items-center gap-1 max-w-80"
-              >
-                <span className="truncate flex items-center gap-1">
-                  {cari.cari_unvan}
-                  <Badge 
-                    variant={cari.cari_doviz_cinsi === 'USD' ? 'default' : cari.cari_doviz_cinsi === 'EUR' ? 'secondary' : 'outline'}
-                    className="h-4 px-1 text-xs shrink-0"
-                  >
-                    {cari.cari_doviz_cinsi}
-                  </Badge>
-                  {(cari.total_transactions || 0) > 100 && (
-                    <span className="text-xs opacity-70">
-                      ({formatTransactionCount(cari.total_transactions)})
-                    </span>
-                  )}
-                  <span className="text-xs opacity-60">
-                    • {cari.cari_kod}
-                  </span>
-                </span>
-                <button
-                  onClick={() => handleRemoveCari(cari.cari_kod)}
-                  className="ml-1 rounded-sm opacity-70 hover:opacity-100 hover:bg-secondary-foreground hover:text-secondary"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </Badge>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

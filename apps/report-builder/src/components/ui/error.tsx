@@ -4,7 +4,7 @@ import { Button } from './button';
 
 interface ErrorDisplayProps {
   title?: string;
-  message?: string;
+  message?: string | React.ReactNode;
   onRetry?: () => void;
   showRetry?: boolean;
   variant?: 'card' | 'inline';

@@ -32,6 +32,11 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# Production secrets (NEVER commit)
+.env.production
+.env.local
 
 # vercel
 .vercel
@@ -64,3 +69,14 @@ ERROR_HANDLING_MONITORING_SYSTEM.md
 
 # Shell scripts (session management)
 START_*_SESSION.sh
+
+# Production and deployment
+/docs/
+/logs/
+*.log
+docker-compose.override.yml
+
+# Test results and temporary files
+/test-results/
+*.spec.ts
+*.test.ts

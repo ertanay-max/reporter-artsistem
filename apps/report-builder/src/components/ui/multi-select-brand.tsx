@@ -23,13 +23,19 @@ interface MultiSelectBrandProps {
   onBrandsChange: (brands: Brand[]) => void;
   className?: string;
   placeholder?: string;
+  selectedCategories?: {
+    kategori1?: string[];
+    kategori2?: string[];
+    kategori3?: string[];
+  };
 }
 
 export function MultiSelectBrand({
   selectedBrands,
   onBrandsChange,
   className,
-  placeholder = "Marka seçiniz..."
+  placeholder = "Marka seçiniz...",
+  selectedCategories
 }: MultiSelectBrandProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -37,6 +43,14 @@ export function MultiSelectBrand({
 
   // Debounce search term for API efficiency
   const debouncedSearchTerm = useDebounce(searchTerm, 300);
+  
+  // Check if any categories are selected
+  const hasCategories = useMemo(() => {
+    if (!selectedCategories) return false;
+    return (selectedCategories.kategori1?.length ?? 0) > 0 ||
+           (selectedCategories.kategori2?.length ?? 0) > 0 ||
+           (selectedCategories.kategori3?.length ?? 0) > 0;
+  }, [selectedCategories]);
 
   // Fetch brands with search
   const { data: brandsData, isLoading, error } = useQuery({
@@ -140,6 +154,18 @@ export function MultiSelectBrand({
                 autoFocus
               />
             </div>
+            
+            {/* Filter Status */}
+            {hasCategories && (
+              <div className="mt-2 text-xs text-muted-foreground">
+                <div className="flex items-center gap-1">
+                  <Badge variant="secondary" className="h-4 px-1.5 text-xs">
+                    Kategori filtreli
+                  </Badge>
+                  <span>({brandsData?.total || 0} mevcut)</span>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="max-h-80 overflow-y-auto">
@@ -214,41 +240,6 @@ export function MultiSelectBrand({
         </PopoverContent>
       </Popover>
 
-      {/* Selected Brands Display */}
-      {selectedBrands.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-muted-foreground">
-              Seçili Markalar ({selectedBrands.length})
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleClearAll}
-              className="h-auto p-0 text-xs text-muted-foreground hover:text-destructive"
-            >
-              Tümünü Temizle
-            </Button>
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {selectedBrands.map((brand) => (
-              <Badge
-                key={brand.id}
-                variant="secondary"
-                className="text-xs px-2 py-1 pr-1 flex items-center gap-1 max-w-40"
-              >
-                <span className="truncate">{brand.name}</span>
-                <button
-                  onClick={() => handleRemoveBrand(brand.id)}
-                  className="ml-1 rounded-sm opacity-70 hover:opacity-100 hover:bg-secondary-foreground hover:text-secondary"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </Badge>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -15,6 +15,9 @@ const exo = Exo({
 export const metadata: Metadata = {
   title: "Reporter Artsistem - Veri Tabloları",
   description: "Modern React tabanlı veri yönetim sistemi",
+  icons: {
+    icon: '/favicon.ico',
+  },
 };
 
 export default function RootLayout({

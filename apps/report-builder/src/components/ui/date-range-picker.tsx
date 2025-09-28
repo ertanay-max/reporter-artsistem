@@ -4,7 +4,8 @@ import * as React from "react"
 import { CalendarIcon } from "lucide-react"
 import { format } from "date-fns"
 import { tr } from 'date-fns/locale'
-import { DayPicker, DateRange } from "react-day-picker"
+import { DayPicker } from "react-day-picker"
+import { DateRange as DayPickerDateRange } from "react-day-picker"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -20,7 +21,8 @@ import {
   MIN_DATE,
   MAX_DATE,
   TURKISH_MONTHS,
-  TURKISH_DAYS
+  TURKISH_DAYS,
+  DateRange
 } from "@/lib/date-utils"
 
 interface DateRangePickerProps {
@@ -44,8 +46,14 @@ export function DateRangePicker({
 }: DateRangePickerProps) {
   const [isOpen, setIsOpen] = React.useState(false)
 
-  const handleSelect = React.useCallback((range: DateRange | undefined) => {
-    onDateChange?.(range)
+  const handleSelect = React.useCallback((range: DayPickerDateRange | undefined) => {
+    // Convert DayPickerDateRange to our DateRange type
+    const convertedRange: DateRange | undefined = range ? {
+      from: range.from,
+      to: range.to
+    } : undefined
+    
+    onDateChange?.(convertedRange)
     
     // Close popover when both dates are selected and they are different (only if not inline)
     if (range?.from && range?.to && range.from !== range.to && !inline) {
@@ -104,7 +112,7 @@ export function DateRangePicker({
           initialFocus
           mode="range"
           defaultMonth={date?.from}
-          selected={date}
+          selected={date ? { from: date.from, to: date.to } as DayPickerDateRange : undefined}
           onSelect={handleSelect}
           numberOfMonths={2}
           locale={turkishLocale}
@@ -204,7 +212,7 @@ export function DateRangePicker({
               initialFocus
               mode="range"
               defaultMonth={date?.from}
-              selected={date}
+              selected={date ? { from: date.from, to: date.to } as DayPickerDateRange : undefined}
               onSelect={handleSelect}
               numberOfMonths={2}
               locale={turkishLocale}

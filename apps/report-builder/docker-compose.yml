@@ -1,0 +1,139 @@
+# Reporter Artsistem - Production Docker Compose
+# Complete production deployment with PostgreSQL database
+
+version: '3.8'
+
+services:
+  # Next.js Application
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: reporter-artsistem-app
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      # Application
+      NODE_ENV: production
+      PORT: 3000
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      
+      # Database
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME:-artsistem}
+      
+      # Database Pool (Production optimized)
+      DB_POOL_MIN: 5
+      DB_POOL_MAX: 25
+      DB_IDLE_TIMEOUT: 60000
+      DB_CONNECTION_TIMEOUT: 15000
+      DB_QUERY_TIMEOUT: 120000
+      
+      # External API
+      API_BASE_URL: ${API_BASE_URL}
+      API_USERNAME: ${API_USERNAME}
+      API_PASSWORD: ${API_PASSWORD}
+      API_TIMEOUT: 300000
+      API_MAX_RETRIES: 3
+      API_BACKOFF_DELAY: 3600000
+      
+      # Sync System
+      SYNC_BOUNDARY_DAYS: 90
+      SYNC_POLLING_INTERVAL: 180000
+      SYNC_RATE_LIMIT_PER_SECOND: 2
+      
+      # Monitoring (Production)
+      ENABLE_CONSOLE_LOGS: false
+      LOG_LEVEL: info
+      ENABLE_PERFORMANCE_MONITORING: true
+      PERFORMANCE_SAMPLE_RATE: 0.1
+      
+      # Circuit Breaker
+      CIRCUIT_BREAKER_THRESHOLD: 5
+      CIRCUIT_BREAKER_TIMEOUT: 30000
+    depends_on:
+      - postgres
+    networks:
+      - reporter-network
+    volumes:
+      - app-logs:/app/logs
+
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: reporter-artsistem-db
+    restart: unless-stopped
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${DB_NAME:-artsistem}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=tr_TR.UTF-8"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d
+    networks:
+      - reporter-network
+    command: >
+      postgres
+        -c timezone=Europe/Istanbul
+        -c shared_preload_libraries=pg_stat_statements
+        -c pg_stat_statements.track=all
+        -c max_connections=100
+        -c shared_buffers=256MB
+        -c effective_cache_size=1GB
+        -c maintenance_work_mem=64MB
+        -c checkpoint_completion_target=0.9
+        -c wal_buffers=16MB
+        -c default_statistics_target=100
+        -c random_page_cost=1.1
+        -c effective_io_concurrency=200
+
+  # Redis (for caching and session management)
+  redis:
+    image: redis:7-alpine
+    container_name: reporter-artsistem-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    networks:
+      - reporter-network
+
+  # Nginx Reverse Proxy (Production)
+  nginx:
+    image: nginx:alpine
+    container_name: reporter-artsistem-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+      - nginx-logs:/var/log/nginx
+    depends_on:
+      - app
+    networks:
+      - reporter-network
+
+networks:
+  reporter-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+    driver: local
+  redis-data:
+    driver: local
+  app-logs:
+    driver: local
+  nginx-logs:
+    driver: local
